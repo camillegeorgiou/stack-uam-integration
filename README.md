@@ -1,37 +1,35 @@
-# Elastic Stack UAM Guide
+# Stack UAM: user activity monitoring for the Elastic Stack
 
-## **Intro**
+Stack UAM turns the Kibana and Elasticsearch audit logs into answers about how a deployment is actually used: who logs in, which dashboards people open, which data they query, what each dashboard costs in Elasticsearch searches, what is slow, and what has become shelfware. It ships as an Elastic integration package that Fleet installs in one step: ingest pipelines, continuous transforms, seven ES|QL dashboards and optional anomaly detection jobs.
 
-This repo contains instructions on the full set of activities to enable User Activity Monitoring in Kibana. The approach is broken into Kibana Auditing and Elasticsearch Auditing and documented in such a way that either or both can be delivered.
+Requirements:
 
-This guide assumes the following:
-* A Platinum or Enterprise Subscription level (https://www.elastic.co/subscriptions) - see rows: Elasticsearch audit logging, Kibana audit logging
-* Relevant permissions to access system indices in the cluster
+- A monitoring cluster running Kibana 9.1 or later (the dashboards use collapsible sections) with a Platinum or Enterprise subscription (audit logging).
+- Audit logging enabled on the monitored Kibana and Elasticsearch, with `xpack.security.audit.logfile.events.emit_request_body: true` on Elasticsearch so that queries can be analysed. The monitored and monitoring deployments can be the same one.
+- The audit and slow logs landing on the monitoring cluster, through the Kibana and Elasticsearch integrations (Elastic Agent) or Elastic Cloud Hosted *Logs and metrics* shipping.
 
-Elastic Only: Full implemntation details can be found here: [Tech Spec Doc](https://docs.google.com/document/d/1oSk9hzIgNVXayvFwpSDfd0t0mm8W5r3zaYvj2P7raK8/edit)
+Setup, settings for Cloud and self-managed, sizing, retention and a field reference are in the package documentation: [`packages/stack_uam/docs/README.md`](packages/stack_uam/docs/README.md). That document is also what Fleet shows on the integration page.
 
-=======
-Folders for each deployment mechanism contain a tailored README.md.
+## Install
 
- ## **Repo Structure**
+Download `stack_uam-<version>.zip` from the [releases](../../releases) (or build it, below) and upload it in Kibana under **Integrations > Upload integration**, or with the API:
 
-### Fleet integration package (recommended):
+```
+curl -u elastic:... -H 'kbn-xsrf: x' -H 'Content-Type: application/zip' \
+  -X POST "$KIBANA_URL/api/fleet/epm/packages" --data-binary @stack_uam-0.6.2.zip
+```
 
- 0. **packages/stack_uam**
+Then follow the setup steps in the package README (audit settings on the monitored cluster, optional anomaly jobs). The dashboards appear under **Dashboards** with the `[Stack UAM]` prefix; start with the Executive Summary.
 
-Contents:
-- An Elastic integration package (same layout as [elastic/integrations](https://github.com/elastic/integrations)) that replaces the manual / scripted deployments below for Kibana 8.18+ / 9.x. Fleet installs four continuous transforms and ingest pipelines that derive the `logs-stack_uam.*` datasets from the Kibana / Elasticsearch audit and slow logs, plus the dashboards. See `packages/stack_uam/docs/README.md` for setup.
-- Build and validate with [elastic-package](https://github.com/elastic/elastic-package):
+## Repository layout
 
-  ```
-  cd packages/stack_uam
-  elastic-package check          # lint + build -> build/packages/stack_uam-<version>.zip
-  elastic-package install        # install into the Kibana configured for elastic-package
-  ```
+| Path | Contents |
+|---|---|
+| `packages/stack_uam/` | The integration package, in the layout of [elastic/integrations](https://github.com/elastic/integrations): `manifest.yml`, `changelog.yml`, `elasticsearch/ingest_pipeline/` (seven pipelines), `elasticsearch/transform/` (six transforms with their field definitions), `kibana/dashboard/` (seven dashboards), `kibana/ml_module/` (anomaly jobs), `docs/README.md` and `img/`. |
+| `tools/gen_dashboards.py` | Generates the seven dashboards. Every panel is an ES|QL query; the script validates each query against a cluster that has the `logs-stack_uam.*` indices and writes the dashboard saved objects into `packages/stack_uam/kibana/dashboard/`. |
+| `archi-dagrams/` | Mermaid source and rendered PNG of the architecture diagram (the PNG is also in `packages/stack_uam/img/`). |
 
-  The built zip can also be uploaded through Fleet (`POST /api/fleet/epm/packages` with `Content-Type: application/zip`).
-
-#### Architecture
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -95,44 +93,38 @@ flowchart LR
     CL -.-> SRC
 ```
 
-  Kibana and Elasticsearch audit themselves; the Kibana and Elasticsearch integrations (or Cloud Hosted log shipping) land the audit and slow logs on the monitoring cluster; three continuous transforms normalise and enrich them through ingest pipelines (`kibana_activity`, `search_requests`, `slow_searches`); a second stage correlates Kibana requests with the Elasticsearch searches they caused (`requests`) and maintains lookup indices (`kibana_resources`, `node_tiers`); seven ES|QL dashboards read the result. The step-by-step description is in the *Architecture* section of `packages/stack_uam/docs/README.md`; the rendered diagram and its Mermaid source are in `archi-dagrams/stack_uam_package_architecture.{png,mmd}` (re-render with `npx -y @mermaid-js/mermaid-cli -i archi-dagrams/stack_uam_package_architecture.mmd -o packages/stack_uam/img/architecture.png -s 2`).
+Kibana and Elasticsearch audit themselves. The audit and slow logs land on the monitoring cluster. Three continuous transforms copy each event through an ingest pipeline that normalises and enriches it (`kibana_activity`, `search_requests`, `slow_searches`): who acted, on which resource, from which application, which indices and fields a query touched, its shape and time window. A second stage correlates Kibana requests with the Elasticsearch searches they caused, joined on the request id that Kibana forwards as `X-Opaque-Id` (`requests`), and maintains two lookup indices (`kibana_resources` for saved object names and last use, `node_tiers` for data tiers). Seven ES|QL dashboards read the result. The step-by-step version is in the *Architecture* section of the package README.
 
-### Deployment mechanisms: 
+## Dashboards
 
- 1. **automated-cloud**
+| Dashboard | Question it answers |
+|---|---|
+| Executive Summary | One page for stakeholders: headline numbers, then one section per dashboard below with its answers and the evidence. |
+| Kibana Activity Overview | What is happening in Kibana: who, how often, doing what, on which resources, from where and when. |
+| Saved Objects | Which dashboards and data views earn their keep, which are shelfware, who changes what. |
+| Authentication and Sessions | Who logs in, how, from where, who fails, and anything unusual (with the anomaly jobs). |
+| Elasticsearch Search Activity | Who makes Elasticsearch work, people or automation, on which indices, and what is slow. |
+| Query Analysis | What the queries ask for: fields, clause and aggregation types, sizes, recurring shapes. People only by default; the *Origin* control adds background tasks. |
+| Kibana Requests to Elasticsearch | One click in Kibana, how many searches, which dashboards cost the most. |
 
-Contents:
-- Python package to deploy full Stack UAM, in ESS.
+Every panel has a description (the info icon next to its title) saying what it shows and what to do about it. Dashboards installed by Fleet are *managed* (read-only); duplicate one to customise it, or re-import it with `managed: false`.
 
- 2. **automated-cloud-slowlogging**
- 
- Contents:
- - Python package to deploy slowlogging as an extension of / independent to Stack UAM, in ESS.
+## Development
 
- 3. **manual-cloud**
+Build and validate the package with [elastic-package](https://github.com/elastic/elastic-package):
 
- Contents:
-- Assets to manually deploy full Stack UAM, in ESS.
+```
+cd packages/stack_uam
+elastic-package check      # lint + build -> build/packages/stack_uam-<version>.zip
+elastic-package install    # install into the Kibana configured for elastic-package
+```
 
- 4. **manual-onprem-combined**
+Regenerate the dashboards after changing `tools/gen_dashboards.py`:
 
-  Contents:
-- Assets to manually deploy Stack UAM / Slowlogging in an on-premise environment.
+```
+UAM_ES=https://<es-host>:9200 UAM_AUTH='ApiKey <key>' python3 tools/gen_dashboards.py
+```
 
-  
- 5. **non-ccr-multicluster**
+`UAM_ES` defaults to `https://127.0.0.1:9200` and `UAM_AUTH` to `elastic:changeme` (the elastic-package stack). The cluster must have the `logs-stack_uam.*` indices, because the script learns the result columns of every query from it. Results are cached in `tools/.esql_cache.json` (not committed), so reruns only contact the cluster for new or changed queries; `UAM_NO_CACHE=1` validates everything again.
 
-  Contents:
-- Assets to manually deploy Stack UAM to multiple clusters and/or without the req for CCR.
-
-### Kibana Assets: 
-
-5. **assets**
-
-Contents:
-- Dashboard exports:
-   - 8.11-dashboard.ndjson (Full Stack UAM dashboard collection compatible with versions >= 8.11 )
-   - pre8.11-dashboard.ndjson (Full Stack UAM dashboard collection compatible with versions <= 8.11 )
-   - post8.14-dashboard.ndjdson (Full Stack UAM dashboard collection compatible with versions <= 8.14 )
-   - query-test.ndjson (Testing dashboard for query extraction)
-   - slowlog.ndjsonn (Slowlog-only dashboard)
+Releasing a version: bump `version` in `packages/stack_uam/manifest.yml`, add a `changelog.yml` entry, set `fleet_transform_version` on any transform whose definition or destination pipeline changed (Fleet only recreates transforms whose version changed), run `elastic-package check`, and attach the zip to a GitHub release. Uploading a package with the same version number to Fleet reinstalls it: dashboards go back to managed, transforms are recreated and backfill their source window (7 days by default) again.
