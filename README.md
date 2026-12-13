@@ -26,6 +26,7 @@ Then follow the setup steps in the package README (audit settings on the monitor
 | Path | Contents |
 |---|---|
 | `packages/stack_uam/` | The integration package, in the layout of [elastic/integrations](https://github.com/elastic/integrations): `manifest.yml`, `changelog.yml`, `elasticsearch/ingest_pipeline/` (seven pipelines), `elasticsearch/transform/` (six transforms with their field definitions), `kibana/dashboard/` (seven dashboards), `kibana/ml_module/` (anomaly jobs), `docs/README.md` and `img/`. |
+| `tools/unmanage_dashboards.py` | Makes the Fleet-installed dashboards editable again, in every space, without creating copies. |
 | `tools/gen_dashboards.py` | Generates the seven dashboards. Every panel is an ES|QL query; the script validates each query against a cluster that has the `logs-stack_uam.*` indices and writes the dashboard saved objects into `packages/stack_uam/kibana/dashboard/`. |
 | `archi-dagrams/` | Mermaid source and rendered PNG of the architecture diagram (the PNG is also in `packages/stack_uam/img/`). |
 
@@ -126,5 +127,13 @@ UAM_ES=https://<es-host>:9200 UAM_AUTH='ApiKey <key>' python3 tools/gen_dashboar
 ```
 
 `UAM_ES` defaults to `https://127.0.0.1:9200` and `UAM_AUTH` to `elastic:changeme` (the elastic-package stack). The cluster must have the `logs-stack_uam.*` indices, because the script learns the result columns of every query from it. Results are cached in `tools/.esql_cache.json` (not committed), so reruns only contact the cluster for new or changed queries; `UAM_NO_CACHE=1` validates everything again.
+
+Dashboards installed by Fleet are managed (read-only). To edit them in place, in every space Fleet installed them into:
+
+```
+KIBANA_URL=https://<kibana-host> KIBANA_AUTH='ApiKey <key>' python3 tools/unmanage_dashboards.py
+```
+
+It overwrites the very objects Fleet tracks with `managed: false`, so it adds no copies and the next Fleet install replaces them again (run it again afterwards).
 
 Releasing a version: bump `version` in `packages/stack_uam/manifest.yml`, add a `changelog.yml` entry, set `fleet_transform_version` on any transform whose definition or destination pipeline changed (Fleet only recreates transforms whose version changed), run `elastic-package check`, and attach the zip to a GitHub release. Uploading a package with the same version number to Fleet reinstalls it: dashboards go back to managed, transforms are recreated and backfill their source window (7 days by default) again.
