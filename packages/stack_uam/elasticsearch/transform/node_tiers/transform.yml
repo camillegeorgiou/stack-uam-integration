@@ -1,0 +1,54 @@
+---
+# Directory of Elasticsearch nodes with their data tier: one document per node id with the latest known roles.
+# The destination is a lookup index so that ES|QL panels can attach the tier of the node that executed a shard
+# phase to each search slow log line:
+#   FROM logs-stack_uam.slow_searches* | LOOKUP JOIN logs-stack_uam.node_tiers-1 ON elasticsearch.node.id
+# (the lookup documents carry only the node id and stack_uam.node.* fields, so that LOOKUP JOIN does not override
+# the fields of the slow log line)
+#
+# Sources: node statistics collected by Stack Monitoring (Metricbeat or the Elasticsearch integration), which
+# carry elasticsearch.node.roles.
+source:
+  index:
+    - ".monitoring-es-8-*"
+    - "metrics-elasticsearch.stack_monitoring.node_stats-*"
+    - "metrics-elasticsearch.stack_monitoring.node-*"
+    - "metrics-elasticsearch.node_stats-*"
+    - "metrics-elasticsearch.node-*"
+  query:
+    bool:
+      filter:
+        - exists:
+            field: elasticsearch.node.id
+        - exists:
+            field: elasticsearch.node.roles
+        # Backfill window, see kibana_activity.
+        - range:
+            "@timestamp":
+              gte: now-7d
+      must_not:
+        - terms:
+            _tier:
+              - data_frozen
+              - data_cold
+dest:
+  index: logs-stack_uam.node_tiers-1
+  pipeline: '{{ ingestPipelineName "node_tiers" }}'
+latest:
+  unique_key:
+    - elasticsearch.node.id
+  sort: "@timestamp"
+description: Stack UAM - Elasticsearch nodes by id with their latest roles and data tier (lookup index for ES|QL joins).
+frequency: 5m
+sync:
+  time:
+    field: "@timestamp"
+    delay: 120s
+settings:
+  deduce_mappings: false
+  unattended: true
+  max_page_search_size: 2000
+_meta:
+  managed: true
+  fleet_transform_version: 0.5.0
+  run_as_kibana_system: false

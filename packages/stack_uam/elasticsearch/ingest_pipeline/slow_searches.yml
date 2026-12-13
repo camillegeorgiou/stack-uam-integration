@@ -1,0 +1,501 @@
+---
+description: >-
+  Stack UAM - Elasticsearch search slow logs. Applied to search slow log events copied by the
+  slow_searches transform. Attributes the search to a Kibana application / saved object via the
+  X-Opaque-Id, normalizes duration and hit counts and extracts the time window of the query.
+processors:
+  - set:
+      tag: set_source_dataset
+      field: stack_uam.source.dataset
+      copy_from: event.dataset
+      ignore_empty_value: true
+  - set:
+      tag: set_data_stream_type
+      field: data_stream.type
+      value: logs
+  - set:
+      tag: set_data_stream_dataset
+      field: data_stream.dataset
+      value: stack_uam.slow_searches
+  - set:
+      tag: set_data_stream_namespace
+      field: data_stream.namespace
+      value: default
+  - set:
+      tag: set_event_dataset
+      field: event.dataset
+      value: stack_uam.slow_searches
+  - set:
+      tag: set_event_module
+      field: event.module
+      value: stack_uam
+  - set:
+      tag: set_event_kind
+      field: event.kind
+      value: event
+      override: false
+  - set:
+      tag: set_event_created
+      field: event.created
+      copy_from: "@timestamp"
+      override: false
+  - set:
+      tag: set_event_ingested
+      field: event.ingested
+      value: "{{{_ingest.timestamp}}}"
+  # --- Deployment / cluster identity, so that several monitored clusters can share one Stack UAM installation.
+  #     Precedence: a stack_uam.deployment already present on the source event (set by the operator in the
+  #     logs-kibana.audit@custom / logs-elasticsearch.audit@custom / logs-elasticsearch.slowlog@custom pipelines,
+  #     the recommended approach for self-managed clusters), then service.id (on Elastic Cloud Hosted the deployment
+  #     id, shared by the Elasticsearch and Kibana logs of one deployment), then the Elasticsearch cluster uuid
+  #     (present on both the audit log and the slow log; the cluster name is only on the slow log), then the host
+  #     the logs were collected from (for Kibana audit events, which carry no cluster identity).
+  - set:
+      tag: set_deployment
+      field: stack_uam.deployment
+      copy_from: service.id
+      ignore_empty_value: true
+      override: false
+  - set:
+      tag: set_deployment_cluster_uuid
+      field: stack_uam.deployment
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_deployment_cluster_name
+      field: stack_uam.deployment
+      copy_from: elasticsearch.cluster.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_deployment_host
+      field: stack_uam.deployment
+      copy_from: host.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_cluster_uuid
+      field: stack_uam.cluster.uuid
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+  - set:
+      tag: set_cluster_name
+      field: stack_uam.cluster.name
+      copy_from: elasticsearch.cluster.name
+      ignore_empty_value: true
+  # --- Attribution: X-Opaque-Id (slow log "id" field): "<requestId>;kibana:<type>:<app>:<savedObjectId>[;<child>]"
+  - set:
+      tag: set_origination_api
+      field: stack_uam.origination
+      value: api
+  - set:
+      tag: set_opaque_id
+      field: stack_uam.opaque_id
+      copy_from: elasticsearch.slowlog.id
+      ignore_empty_value: true
+  - grok:
+      tag: grok_opaque_id
+      field: stack_uam.opaque_id
+      patterns:
+        - '^(?<stack_uam.request_id>[^;]*);kibana:(?<stack_uam.execution_context.type>[^:;]*):(?<stack_uam.application>[^:;]*):(?<stack_uam.execution_context.id>[^;]*)(?:;(?<stack_uam.execution_context.child>.*))?$'
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_execution_context_id
+      field: stack_uam.execution_context.id
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_application
+      field: stack_uam.application
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_execution_context_type
+      field: stack_uam.execution_context.type
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_execution_context_child
+      field: stack_uam.execution_context.child
+      ignore_missing: true
+      ignore_failure: true
+  - remove:
+      tag: remove_empty_execution_context_id
+      field: stack_uam.execution_context.id
+      if: ctx.stack_uam?.execution_context?.id == ''
+  # Background work (task manager, alerting rules, Fleet tasks...) carries the request id "unknownId".
+  - remove:
+      tag: remove_unknown_request_id
+      field: stack_uam.request_id
+      if: ctx.stack_uam?.request_id == 'unknownId' || ctx.stack_uam?.request_id == ''
+  # Kibana requests without an execution context: the X-Opaque-Id is the bare request id (a UUID, set while
+  # serving a user request) or "unknownId" (background). Requests of the Kibana service account are Kibana's own.
+  - grok:
+      tag: grok_opaque_id_request_only
+      field: stack_uam.opaque_id
+      patterns:
+        - '^(?<stack_uam.request_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$'
+      if: ctx.stack_uam?.opaque_id != null && ctx.stack_uam?.application == null
+      ignore_failure: true
+  - set:
+      tag: set_application_kibana_internal
+      field: stack_uam.application
+      value: kibana internal
+      if: >-
+        ctx.stack_uam?.application == null && (ctx.stack_uam?.request_id != null || ctx.stack_uam?.opaque_id == 'unknownId'
+        || ctx.user?.name == 'elastic/kibana' || ctx.user?.name == 'kibana_system' || ctx.user?.name == 'kibana')
+  - set:
+      tag: set_origination_kibana
+      field: stack_uam.origination
+      value: kibana
+      if: ctx.stack_uam?.application != null
+  - set:
+      tag: set_origination_kibana_task
+      field: stack_uam.origination
+      value: kibana_task
+      if: ctx.stack_uam?.application != null && (ctx.stack_uam?.execution_context?.type == 'task manager' || ctx.stack_uam?.request_id == null)
+  - set:
+      tag: set_application_other
+      field: stack_uam.application
+      value: other
+      override: false
+  - set:
+      tag: set_saved_object_id
+      field: kibana.saved_object.id
+      copy_from: stack_uam.execution_context.id
+      if: ctx.stack_uam?.execution_context?.id != null
+  # --- Index, phase, duration, hits and query
+  - set:
+      tag: set_search_index
+      field: stack_uam.search.index
+      copy_from: elasticsearch.index.name
+  # --- Data tier of the shard, from the index name: ILM mounts searchable snapshots as partial-<index>
+  #     (frozen tier, partially mounted) and restored-<index> (cold tier, fully mounted). Hot and warm indices
+  #     keep their name, so for them the tier comes from the roles of the node that ran the shard phase
+  #     (node_tiers lookup index, joined in the dashboards on elasticsearch.node.id).
+  - set:
+      tag: set_tier_frozen
+      field: stack_uam.search.tier
+      value: frozen
+      if: ctx.elasticsearch?.index?.name instanceof String && ctx.elasticsearch.index.name.startsWith('partial-')
+  - set:
+      tag: set_tier_cold
+      field: stack_uam.search.tier
+      value: cold
+      if: ctx.elasticsearch?.index?.name instanceof String && ctx.elasticsearch.index.name.startsWith('restored-')
+  - set:
+      tag: set_tier_source_index_name
+      field: stack_uam.search.tier_source
+      value: index_name
+      if: ctx.stack_uam?.search?.tier != null
+      ignore_empty_value: true
+  - grok:
+      tag: grok_search_phase
+      field: log.logger
+      patterns:
+        - '\.(?<stack_uam.search.phase>query|fetch)$'
+      ignore_missing: true
+      ignore_failure: true
+  - set:
+      tag: set_search_query_from_source_query
+      field: stack_uam.search.query
+      copy_from: elasticsearch.slowlog.source_query
+      ignore_empty_value: true
+  - set:
+      tag: set_search_query_from_source
+      field: stack_uam.search.query
+      copy_from: elasticsearch.slowlog.source
+      ignore_empty_value: true
+      if: ctx.stack_uam?.search?.query == null
+  - script:
+      tag: script_duration_and_hits
+      lang: painless
+      description: Normalize the slow log duration (milliseconds) and total hits (count).
+      source: |
+        if (ctx.stack_uam == null) {
+          ctx.stack_uam = new HashMap();
+        }
+        if (ctx.stack_uam.search == null) {
+          ctx.stack_uam.search = new HashMap();
+        }
+        def slowlog = ctx.elasticsearch?.slowlog;
+        if (slowlog == null) {
+          return;
+        }
+        // Duration in milliseconds: prefer numeric fields, fall back to parsing the "took" string.
+        double durationMs = -1d;
+        def d = slowlog.duration;
+        if (d instanceof Number) {
+          durationMs = ((Number) d).doubleValue();
+        } else if (d instanceof String) {
+          try {
+            durationMs = Double.parseDouble((String) d);
+          } catch (Exception e) {
+            // ignore
+          }
+        }
+        if (durationMs < 0 && slowlog.took_millis instanceof Number) {
+          durationMs = ((Number) slowlog.took_millis).doubleValue();
+        }
+        if (durationMs < 0 && slowlog.took instanceof String) {
+          String took = ((String) slowlog.took).trim();
+          int k = 0;
+          while (k < took.length() && (Character.isDigit(took.charAt(k)) || took.charAt(k) == (char)'.')) {
+            k++;
+          }
+          if (k > 0) {
+            double value = Double.parseDouble(took.substring(0, k));
+            String unit = took.substring(k).trim();
+            if (unit == 'nanos') {
+              durationMs = value / 1000000d;
+            } else if (unit == 'micros') {
+              durationMs = value / 1000d;
+            } else if (unit == 'ms') {
+              durationMs = value;
+            } else if (unit == 's') {
+              durationMs = value * 1000d;
+            } else if (unit == 'm') {
+              durationMs = value * 60000d;
+            } else if (unit == 'h') {
+              durationMs = value * 3600000d;
+            }
+          }
+        }
+        if (durationMs >= 0) {
+          ctx.stack_uam.search.put('duration', durationMs);
+          if (ctx.event == null) {
+            ctx.event = new HashMap();
+          }
+          ctx.event.put('duration', (long) (durationMs * 1000000d));
+        }
+        // Total hits: "0 hits", "10000+ hits" or a number.
+        def th = slowlog.total_hits;
+        if (th instanceof Number) {
+          ctx.stack_uam.search.put('hits', ((Number) th).longValue());
+        } else if (th instanceof String) {
+          String s = ((String) th).trim();
+          int k = 0;
+          while (k < s.length() && Character.isDigit(s.charAt(k))) {
+            k++;
+          }
+          if (k > 0) {
+            ctx.stack_uam.search.put('hits', Long.parseLong(s.substring(0, k)));
+          }
+        }
+  # --- Query analysis: fields, query and aggregation types, size, shape
+  - pipeline:
+      tag: pipeline_search_fields
+      name: '{{ IngestPipeline "search_fields" }}'
+      if: ctx.stack_uam?.search?.query instanceof String
+  # --- Time window of the query (first range clause with gte/lte in the query source)
+  - script:
+      tag: script_date_range
+      lang: painless
+      description: Extract the time window (gte / lte) of the first range clause in the query.
+      if: ctx.stack_uam?.search?.query instanceof String
+      source: |
+        String extractValue(String q, String key) {
+          int i = q.indexOf(key);
+          if (i < 0) {
+            return null;
+          }
+          int j = i + key.length();
+          int n = q.length();
+          while (j < n && (Character.isWhitespace(q.charAt(j)) || q.charAt(j) == (char)':')) {
+            j++;
+          }
+          if (j >= n) {
+            return null;
+          }
+          if (q.charAt(j) == (char)'"') {
+            int k = q.indexOf('"', j + 1);
+            if (k < 0) {
+              return null;
+            }
+            return q.substring(j + 1, k);
+          }
+          int k = j;
+          while (k < n && (Character.isDigit(q.charAt(k)) || q.charAt(k) == (char)'.')) {
+            k++;
+          }
+          return k > j ? q.substring(j, k) : null;
+        }
+        long unitMillis(char u) {
+          if (u == (char)'s') { return 1000L; }
+          if (u == (char)'m') { return 60000L; }
+          if (u == (char)'h' || u == (char)'H') { return 3600000L; }
+          if (u == (char)'d') { return 86400000L; }
+          if (u == (char)'w') { return 604800000L; }
+          if (u == (char)'M') { return 2592000000L; }
+          if (u == (char)'y') { return 31536000000L; }
+          return -1L;
+        }
+        long toMillis(String v, long now) {
+          if (v == null) {
+            return -1L;
+          }
+          v = v.trim();
+          if (v.length() == 0) {
+            return -1L;
+          }
+          if (v.startsWith('now')) {
+            String rest = v.substring(3);
+            int slash = rest.indexOf('/');
+            if (slash >= 0) {
+              rest = rest.substring(0, slash);
+            }
+            if (rest.length() == 0) {
+              return now;
+            }
+            char sign = rest.charAt(0);
+            if (sign != (char)'-' && sign != (char)'+') {
+              return -1L;
+            }
+            int k = 1;
+            while (k < rest.length() && Character.isDigit(rest.charAt(k))) {
+              k++;
+            }
+            if (k == 1 || k >= rest.length()) {
+              return -1L;
+            }
+            long amount = Long.parseLong(rest.substring(1, k));
+            long unit = unitMillis(rest.charAt(k));
+            if (unit < 0) {
+              return -1L;
+            }
+            return sign == (char)'-' ? now - amount * unit : now + amount * unit;
+          }
+          boolean numeric = true;
+          for (int i = 0; i < v.length(); i++) {
+            if (!Character.isDigit(v.charAt(i))) {
+              numeric = false;
+              break;
+            }
+          }
+          if (numeric) {
+            long epoch = Long.parseLong(v);
+            return v.length() <= 10 ? epoch * 1000L : epoch;
+          }
+          try {
+            return ZonedDateTime.parse(v).toInstant().toEpochMilli();
+          } catch (Exception e) {
+            // not a zoned date time
+          }
+          try {
+            return LocalDateTime.parse(v).toInstant(ZoneOffset.UTC).toEpochMilli();
+          } catch (Exception e) {
+            // not a local date time
+          }
+          try {
+            return LocalDate.parse(v).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
+          } catch (Exception e) {
+            // not a local date
+          }
+          return -1L;
+        }
+        String q = ctx.stack_uam.search.query;
+        long now = ctx['@timestamp'] != null ? ZonedDateTime.parse(ctx['@timestamp']).toInstant().toEpochMilli() : -1L;
+        String gteRaw = extractValue(q, '"gte"');
+        if (gteRaw == null) {
+          gteRaw = extractValue(q, '"gt"');
+        }
+        String lteRaw = extractValue(q, '"lte"');
+        if (lteRaw == null) {
+          lteRaw = extractValue(q, '"lt"');
+        }
+        if (gteRaw == null && lteRaw == null) {
+          return;
+        }
+        long gte = toMillis(gteRaw, now);
+        long lte = toMillis(lteRaw, now);
+        if (lte < 0 && gte >= 0 && now >= 0) {
+          lte = now;
+        }
+        if (gte < 0 || lte < 0 || lte < gte) {
+          return;
+        }
+        long duration = lte - gte;
+        String window;
+        if (duration <= 900000L) {
+          window = '0-15m';
+        } else if (duration <= 3600000L) {
+          window = '15m-1h';
+        } else if (duration <= 86400000L) {
+          window = '1h-24h';
+        } else if (duration <= 604800000L) {
+          window = '1d-7d';
+        } else if (duration <= 2592000000L) {
+          window = '7d-30d';
+        } else if (duration <= 7776000000L) {
+          window = '30d-90d';
+        } else {
+          window = '90d+';
+        }
+        Map range = new HashMap();
+        range.put('gte', Instant.ofEpochMilli(gte).toString());
+        range.put('lte', Instant.ofEpochMilli(lte).toString());
+        range.put('duration', duration);
+        range.put('window', window);
+        // Age of the oldest data the query asks for, in days: how far back in time the search reaches.
+        // Old data normally lives in the warm, cold or frozen tier, so this is the request side proxy for the tier hit.
+        if (now >= 0) {
+          long ageMs = now - gte;
+          if (ageMs < 0) {
+            ageMs = 0;
+          }
+          long ageDays = ageMs / 86400000L;
+          range.put('oldest_age_days', ageDays);
+          String reach;
+          if (ageDays < 7) {
+            reach = '1. under 7 days';
+          } else if (ageDays < 30) {
+            reach = '2. 7 to 30 days';
+          } else if (ageDays < 90) {
+            reach = '3. 30 to 90 days';
+          } else if (ageDays < 365) {
+            reach = '4. 90 days to a year';
+          } else {
+            reach = '5. over a year';
+          }
+          range.put('reach', reach);
+        }
+        ctx.stack_uam.search.put('date_range', range);
+  - append:
+      tag: append_related_user
+      field: related.user
+      value: "{{{user.name}}}"
+      allow_duplicates: false
+      if: ctx.user?.name != null
+  # --- Keep the stored request body short: the analysis above already ran on the full body; the first
+  #     2,048 characters are enough to recognise a query, and bodies are by far the largest part of the data.
+  - script:
+      tag: script_truncate_query
+      lang: painless
+      if: ctx.stack_uam?.search?.query instanceof String && ctx.stack_uam.search.query.length() > 2048
+      source: |
+        ctx.stack_uam.search.query_truncated = true;
+        ctx.stack_uam.search.query_length = ctx.stack_uam.search.query.length();
+        ctx.stack_uam.search.query = ctx.stack_uam.search.query.substring(0, 2048);
+  - remove:
+      tag: remove_collector_fields
+      field:
+        - agent
+        - elastic_agent
+        - input
+        - log.offset
+        - log.file
+      ignore_missing: true
+on_failure:
+  - set:
+      tag: on_failure_set_event_kind
+      field: event.kind
+      value: pipeline_error
+  - append:
+      tag: on_failure_append_error_message
+      field: error.message
+      value: >-
+        Processor '{{{ _ingest.on_failure_processor_type }}}'
+        {{{#_ingest.on_failure_processor_tag}}}with tag '{{{ _ingest.on_failure_processor_tag }}}'
+        {{{/_ingest.on_failure_processor_tag}}}failed with message '{{{ _ingest.on_failure_message }}}'

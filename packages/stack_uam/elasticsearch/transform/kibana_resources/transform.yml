@@ -1,0 +1,39 @@
+---
+# Directory of Kibana saved objects seen in the audit trail: one document per saved object id with its latest
+# known name, type and space. The destination is a lookup index so that ES|QL panels can attach the dashboard
+# or visualization name to any Elasticsearch search that carries the saved object id in its X-Opaque-Id:
+# (the lookup documents carry no @timestamp, event or user fields, which LOOKUP JOIN would otherwise override)
+#   FROM logs-stack_uam.search_requests* | LOOKUP JOIN logs-stack_uam.kibana_resources-1 ON kibana.saved_object.id
+source:
+  index:
+    - logs-stack_uam.kibana_activity*
+  query:
+    bool:
+      filter:
+        - term:
+            data_stream.dataset: stack_uam.kibana_activity
+        - exists:
+            field: kibana.saved_object.id
+        - exists:
+            field: kibana.saved_object.name
+dest:
+  index: logs-stack_uam.kibana_resources-1
+  pipeline: '{{ ingestPipelineName "kibana_resources" }}'
+latest:
+  unique_key:
+    - kibana.saved_object.id
+  sort: "@timestamp"
+description: Stack UAM - Kibana saved objects by id with their latest name (lookup index for ES|QL joins).
+frequency: 1m
+sync:
+  time:
+    field: event.ingested
+    delay: 120s
+settings:
+  deduce_mappings: false
+  unattended: true
+  max_page_search_size: 2000
+_meta:
+  managed: true
+  fleet_transform_version: 0.3.0
+  run_as_kibana_system: false

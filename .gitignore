@@ -1,0 +1,7 @@
+**/__pycache__
+**/.DS_Store
+# elastic-package build output
+/build/
+
+# built package copies
+/stack_uam-*.zip

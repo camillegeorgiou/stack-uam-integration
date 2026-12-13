@@ -1,0 +1,117 @@
+# Copies Elasticsearch audit events for REST search requests into a dedicated search activity index.
+# Requires the Elasticsearch audit setting
+#   xpack.security.audit.logfile.events.include: authentication_success
+#   xpack.security.audit.logfile.events.emit_request_body: true
+# on the monitored cluster (one authentication_success event is emitted per REST request).
+#
+# Sources:
+#   - logs-elasticsearch.audit-* : Elasticsearch audit logs collected by the Elasticsearch integration
+#   - elastic-cloud-logs-*       : Elasticsearch audit logs shipped by Elastic Cloud Hosted "Logs and metrics"
+source:
+  index:
+    - "logs-elasticsearch.audit-*"
+    - "elastic-cloud-logs-*"
+  query:
+    bool:
+      filter:
+        - term:
+            event.dataset: elasticsearch.audit
+        - term:
+            event.action: authentication_success
+        - term:
+            elasticsearch.audit.layer: rest
+        - exists:
+            field: elasticsearch.audit.request.id
+        # Backfill window, see kibana_activity.
+        - range:
+            "@timestamp":
+              gte: now-7d
+        - bool:
+            minimum_should_match: 1
+            should:
+              - wildcard:
+                  url.original:
+                    value: "*_search*"
+              - wildcard:
+                  url.original:
+                    value: "*_async_search*"
+              - wildcard:
+                  url.original:
+                    value: "*_msearch*"
+              - wildcard:
+                  url.original:
+                    value: "*_knn_search*"
+              - wildcard:
+                  url.original:
+                    value: "*_count*"
+              - wildcard:
+                  url.original:
+                    value: "*_eql/search*"
+              - wildcard:
+                  url.original:
+                    value: "*_sql*"
+              - wildcard:
+                  url.original:
+                    value: "*_pit*"
+              - prefix:
+                  url.original:
+                    value: "/_query"
+      must_not:
+        - exists:
+            field: error.message
+        - terms:
+            _tier:
+              - data_frozen
+              - data_cold
+        # DELETE calls on search endpoints are clean-up, not searches: closing a point in time (DELETE /_pit),
+        # clearing a scroll (DELETE /_search/scroll), cancelling an async search.
+        - term:
+            http.request.method: DELETE
+        # Noise control. Kibana's own housekeeping (task manager, alerting framework, saved object
+        # repository) produces thousands of searches per hour against hidden system indices. They are not
+        # user data access and would otherwise be the bulk of this index.
+        #   1. any request whose URL path starts with a dot-prefixed (system / hidden) index, e.g.
+        #      /.kibana_task_manager/_search, /.kibana_9.3.1/_pit, /.internal.alerts-*/_search
+        - wildcard:
+            url.original:
+              value: "/.*"
+        #   2. index-less searches by the Kibana service account: these are saved object reads through a
+        #      point-in-time on .kibana* (the index is hidden inside the pit id, not in the URL).
+        - bool:
+            filter:
+              - term:
+                  user.name: elastic/kibana
+              - prefix:
+                  url.original:
+                    value: "/_search"
+dest:
+  index: "logs-stack_uam.search_requests-1"
+  pipeline: '{{ ingestPipelineName "search_requests" }}'
+  aliases:
+    - alias: "logs-stack_uam.search_requests"
+      move_on_creation: true
+latest:
+  # The audit request id is unique per REST request.
+  unique_key:
+    - elasticsearch.audit.request.id
+  sort: "@timestamp"
+description: Stack UAM - Elasticsearch search requests derived from Elasticsearch audit logs.
+# Documents older than this are deleted from the destination index by the transform itself (the destination
+# is a plain index, not a data stream, so ILM does not apply). Change with POST _transform/<id>/_update.
+retention_policy:
+  time:
+    field: "@timestamp"
+    max_age: 30d
+frequency: 1m
+sync:
+  time:
+    field: "@timestamp"
+    delay: 300s
+settings:
+  deduce_mappings: false
+  unattended: true
+  max_page_search_size: 10000
+_meta:
+  managed: true
+  fleet_transform_version: 0.6.2
+  run_as_kibana_system: false

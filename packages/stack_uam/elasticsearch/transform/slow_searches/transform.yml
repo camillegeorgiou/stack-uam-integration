@@ -1,0 +1,74 @@
+# Copies Elasticsearch search slow log events into a dedicated slow search index.
+# Slow logging must be enabled on the indices of interest, for example:
+#   PUT my-index/_settings
+#   { "index.search.slowlog.threshold.query.info": "0ms", "index.search.slowlog.threshold.fetch.info": "0ms",
+#     "index.search.slowlog.include.user": true }
+#
+# Sources:
+#   - logs-elasticsearch.slowlog-* : slow logs collected by the Elasticsearch integration
+#   - elastic-cloud-logs-*         : slow logs shipped by Elastic Cloud Hosted "Logs and metrics"
+source:
+  index:
+    - "logs-elasticsearch.slowlog-*"
+    - "elastic-cloud-logs-*"
+  query:
+    bool:
+      filter:
+        - terms:
+            event.dataset:
+              - elasticsearch.slowlog
+              - elasticsearch.index_search_slowlog
+        - prefix:
+            log.logger: index.search.slowlog
+        - exists:
+            field: elasticsearch.node.id
+        - exists:
+            field: elasticsearch.index.name
+        - exists:
+            field: elasticsearch.shard.id
+        # Backfill window, see kibana_activity.
+        - range:
+            "@timestamp":
+              gte: now-7d
+      must_not:
+        - exists:
+            field: error.message
+        - terms:
+            _tier:
+              - data_frozen
+              - data_cold
+dest:
+  index: "logs-stack_uam.slow_searches-1"
+  pipeline: '{{ ingestPipelineName "slow_searches" }}'
+  aliases:
+    - alias: "logs-stack_uam.slow_searches"
+      move_on_creation: true
+latest:
+  # One slow log line per shard and search phase (query / fetch).
+  unique_key:
+    - "@timestamp"
+    - elasticsearch.node.id
+    - elasticsearch.index.name
+    - elasticsearch.shard.id
+    - log.logger
+  sort: "@timestamp"
+description: Stack UAM - Elasticsearch search slow log activity.
+# Documents older than this are deleted from the destination index by the transform itself (the destination
+# is a plain index, not a data stream, so ILM does not apply). Change with POST _transform/<id>/_update.
+retention_policy:
+  time:
+    field: "@timestamp"
+    max_age: 30d
+frequency: 1m
+sync:
+  time:
+    field: "@timestamp"
+    delay: 300s
+settings:
+  deduce_mappings: false
+  unattended: true
+  max_page_search_size: 5000
+_meta:
+  managed: true
+  fleet_transform_version: 0.6.1
+  run_as_kibana_system: false

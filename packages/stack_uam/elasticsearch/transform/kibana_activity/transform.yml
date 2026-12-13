@@ -1,0 +1,86 @@
+---
+# Copies every Kibana audit event (authentication, database and iam categories) into the
+# logs-stack_uam.kibana_activity dataset where the kibana_activity pipeline classifies it.
+# Bulk read helpers (*_find, point in time, reference collection) and the web category (one
+# http_request event per HTTP call) are left out because they do not describe a user acting on a resource.
+source:
+  index:
+    - logs-kibana.audit-*
+    - elastic-cloud-logs-*
+  query:
+    bool:
+      filter:
+        - term:
+            event.dataset: kibana.audit
+        - exists:
+            field: event.action
+        # Backfill window. Audit log retention is often measured in years; without a bound the first
+        # checkpoint would have to walk the whole history before any recent activity shows up.
+        - range:
+            "@timestamp":
+              gte: now-7d
+        # Only events attributable to someone. Kibana's own background work (Fleet, task manager...) is
+        # audited without a user and would otherwise dominate the dataset.
+        - bool:
+            minimum_should_match: 1
+            should:
+              - exists:
+                  field: user.name
+              - exists:
+                  field: kibana.workload.id
+              - exists:
+                  field: user.target.name
+              - term:
+                  event.category: authentication
+      must_not:
+        - term:
+            event.category: web
+        - wildcard:
+            event.action:
+              value: "*_find*"
+        - terms:
+            event.action:
+              - saved_object_open_point_in_time
+              - saved_object_close_point_in_time
+              - saved_object_collect_multinamespace_references
+        - terms:
+            _tier:
+              - data_cold
+              - data_frozen
+dest:
+  index: logs-stack_uam.kibana_activity-1
+  pipeline: '{{ ingestPipelineName "kibana_activity" }}'
+  aliases:
+    - alias: logs-stack_uam.kibana_activity
+      move_on_creation: true
+latest:
+  # Identity of an audit event. Several events can share a timestamp and a request (for example a
+  # dashboard loading all its panels) and authentication events have no saved object; documents
+  # missing one of these fields are still kept (the transform treats the field as empty).
+  unique_key:
+    - "@timestamp"
+    - trace.id
+    - event.action
+    - kibana.saved_object.type
+    - kibana.saved_object.id
+    - kibana.space_id
+  sort: "@timestamp"
+# Documents older than this are deleted from the destination index by the transform itself (the destination
+# is a plain index, not a data stream, so ILM does not apply). Change with POST _transform/<id>/_update.
+retention_policy:
+  time:
+    field: "@timestamp"
+    max_age: 90d
+frequency: 1m
+sync:
+  time:
+    field: "@timestamp"
+    delay: 300s
+settings:
+  deduce_mappings: false
+  unattended: true
+  max_page_search_size: 2000
+_meta:
+  managed: true
+  fleet_transform_version: 0.6.1
+  run_as_kibana_system: false

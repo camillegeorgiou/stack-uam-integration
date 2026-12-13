@@ -1,0 +1,506 @@
+{
+    "attributes": {
+        "id": "stack_uam",
+        "title": "Stack UAM: user activity anomalies",
+        "description": "Anomaly detection on the Stack UAM datasets: failed logins, unusual user activity, rare actions, unusual search volume, rare index access and slow searches.",
+        "type": "User Activity Monitoring",
+        "logo": {
+            "icon": "logoKibana"
+        },
+        "defaultIndexPattern": "logs-stack_uam.*",
+        "query": {
+            "match_all": {}
+        },
+        "jobs": [
+            {
+                "id": "stack_uam_failed_logins",
+                "config": {
+                    "groups": [
+                        "stack_uam"
+                    ],
+                    "description": "Stack UAM: unusual number of failed Kibana logins per client address (brute force, credential stuffing, broken integrations).",
+                    "analysis_config": {
+                        "bucket_span": "15m",
+                        "detectors": [
+                            {
+                                "detector_description": "high count of failed logins by client.ip",
+                                "function": "high_count",
+                                "partition_field_name": "client.ip"
+                            }
+                        ],
+                        "influencers": [
+                            "client.ip",
+                            "user.name",
+                            "kibana.authentication_type"
+                        ]
+                    },
+                    "analysis_limits": {
+                        "model_memory_limit": "16mb"
+                    },
+                    "data_description": {
+                        "time_field": "@timestamp",
+                        "time_format": "epoch_ms"
+                    },
+                    "model_plot_config": {
+                        "enabled": true,
+                        "annotations_enabled": true
+                    },
+                    "results_index_name": "shared",
+                    "custom_settings": {
+                        "created_by": "ml-module-stack_uam",
+                        "custom_urls": [
+                            {
+                                "url_name": "Anomaly explorer",
+                                "url_value": "ml/explorer?_g=(ml:(jobIds:!('$job_id$')),time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            },
+                            {
+                                "url_name": "Authentication dashboard",
+                                "url_value": "dashboards#/view/stack_uam-aef1f4fb-3135-5131-b00b-c00225b828f4?_g=(time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "stack_uam_unusual_user_activity",
+                "config": {
+                    "groups": [
+                        "stack_uam"
+                    ],
+                    "description": "Stack UAM: a Kibana user is far more active than usual, compared with the population of users (scripted access, shared accounts, runaway automation).",
+                    "analysis_config": {
+                        "bucket_span": "30m",
+                        "detectors": [
+                            {
+                                "detector_description": "high count of Kibana events over user.name",
+                                "function": "high_count",
+                                "over_field_name": "user.name"
+                            }
+                        ],
+                        "influencers": [
+                            "user.name",
+                            "kibana.space_id",
+                            "event.action",
+                            "client.ip"
+                        ]
+                    },
+                    "analysis_limits": {
+                        "model_memory_limit": "16mb"
+                    },
+                    "data_description": {
+                        "time_field": "@timestamp",
+                        "time_format": "epoch_ms"
+                    },
+                    "model_plot_config": {
+                        "enabled": true,
+                        "annotations_enabled": true
+                    },
+                    "results_index_name": "shared",
+                    "custom_settings": {
+                        "created_by": "ml-module-stack_uam",
+                        "custom_urls": [
+                            {
+                                "url_name": "Anomaly explorer",
+                                "url_value": "ml/explorer?_g=(ml:(jobIds:!('$job_id$')),time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            },
+                            {
+                                "url_name": "Kibana activity overview",
+                                "url_value": "dashboards#/view/stack_uam-8abbcf16-7e45-5f3b-b5ab-9c9178eb3200?_g=(time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "stack_uam_rare_user_action",
+                "config": {
+                    "groups": [
+                        "stack_uam"
+                    ],
+                    "description": "Stack UAM: a user performs a Kibana action they rarely or never perform (first deletion by a viewer, first space change, first rule edit).",
+                    "analysis_config": {
+                        "bucket_span": "1h",
+                        "detectors": [
+                            {
+                                "detector_description": "rare event.action by user.name",
+                                "function": "rare",
+                                "by_field_name": "event.action",
+                                "partition_field_name": "user.name"
+                            }
+                        ],
+                        "influencers": [
+                            "user.name",
+                            "event.action",
+                            "stack_uam.resource.title",
+                            "kibana.space_id"
+                        ]
+                    },
+                    "analysis_limits": {
+                        "model_memory_limit": "32mb"
+                    },
+                    "data_description": {
+                        "time_field": "@timestamp",
+                        "time_format": "epoch_ms"
+                    },
+                    "model_plot_config": {
+                        "enabled": false,
+                        "annotations_enabled": true
+                    },
+                    "results_index_name": "shared",
+                    "custom_settings": {
+                        "created_by": "ml-module-stack_uam",
+                        "custom_urls": [
+                            {
+                                "url_name": "Anomaly explorer",
+                                "url_value": "ml/explorer?_g=(ml:(jobIds:!('$job_id$')),time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "stack_uam_unusual_search_volume",
+                "config": {
+                    "groups": [
+                        "stack_uam"
+                    ],
+                    "description": "Stack UAM: a user or application issues far more Elasticsearch searches than the population does (data scraping, misconfigured client, runaway dashboard refresh).",
+                    "analysis_config": {
+                        "bucket_span": "15m",
+                        "detectors": [
+                            {
+                                "detector_description": "high count of searches over user.name",
+                                "function": "high_count",
+                                "over_field_name": "user.name"
+                            }
+                        ],
+                        "influencers": [
+                            "user.name",
+                            "stack_uam.application",
+                            "stack_uam.search.index",
+                            "stack_uam.deployment"
+                        ]
+                    },
+                    "analysis_limits": {
+                        "model_memory_limit": "16mb"
+                    },
+                    "data_description": {
+                        "time_field": "@timestamp",
+                        "time_format": "epoch_ms"
+                    },
+                    "model_plot_config": {
+                        "enabled": true,
+                        "annotations_enabled": true
+                    },
+                    "results_index_name": "shared",
+                    "custom_settings": {
+                        "created_by": "ml-module-stack_uam",
+                        "custom_urls": [
+                            {
+                                "url_name": "Anomaly explorer",
+                                "url_value": "ml/explorer?_g=(ml:(jobIds:!('$job_id$')),time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            },
+                            {
+                                "url_name": "Search activity dashboard",
+                                "url_value": "dashboards#/view/stack_uam-97f2801a-fef9-5201-8ac0-002a3526797f?_g=(time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "stack_uam_rare_index_for_user",
+                "config": {
+                    "groups": [
+                        "stack_uam"
+                    ],
+                    "description": "Stack UAM: a user searches an index they rarely or never search (data access outside the normal pattern of that account).",
+                    "analysis_config": {
+                        "bucket_span": "1h",
+                        "detectors": [
+                            {
+                                "detector_description": "rare stack_uam.search.index by user.name",
+                                "function": "rare",
+                                "by_field_name": "stack_uam.search.index",
+                                "partition_field_name": "user.name"
+                            }
+                        ],
+                        "influencers": [
+                            "user.name",
+                            "stack_uam.search.index",
+                            "stack_uam.application",
+                            "stack_uam.deployment"
+                        ]
+                    },
+                    "analysis_limits": {
+                        "model_memory_limit": "32mb"
+                    },
+                    "data_description": {
+                        "time_field": "@timestamp",
+                        "time_format": "epoch_ms"
+                    },
+                    "model_plot_config": {
+                        "enabled": false,
+                        "annotations_enabled": true
+                    },
+                    "results_index_name": "shared",
+                    "custom_settings": {
+                        "created_by": "ml-module-stack_uam",
+                        "custom_urls": [
+                            {
+                                "url_name": "Anomaly explorer",
+                                "url_value": "ml/explorer?_g=(ml:(jobIds:!('$job_id$')),time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "stack_uam_slow_search_latency",
+                "config": {
+                    "groups": [
+                        "stack_uam"
+                    ],
+                    "description": "Stack UAM: search latency on an index is unusually high (slow log), per index.",
+                    "analysis_config": {
+                        "bucket_span": "15m",
+                        "detectors": [
+                            {
+                                "detector_description": "high mean search duration by index",
+                                "function": "high_mean",
+                                "field_name": "stack_uam.search.duration",
+                                "partition_field_name": "stack_uam.search.index"
+                            }
+                        ],
+                        "influencers": [
+                            "stack_uam.search.index",
+                            "user.name",
+                            "stack_uam.application",
+                            "stack_uam.deployment"
+                        ]
+                    },
+                    "analysis_limits": {
+                        "model_memory_limit": "32mb"
+                    },
+                    "data_description": {
+                        "time_field": "@timestamp",
+                        "time_format": "epoch_ms"
+                    },
+                    "model_plot_config": {
+                        "enabled": true,
+                        "annotations_enabled": true
+                    },
+                    "results_index_name": "shared",
+                    "custom_settings": {
+                        "created_by": "ml-module-stack_uam",
+                        "custom_urls": [
+                            {
+                                "url_name": "Anomaly explorer",
+                                "url_value": "ml/explorer?_g=(ml:(jobIds:!('$job_id$')),time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            },
+                            {
+                                "url_name": "Search activity dashboard",
+                                "url_value": "dashboards#/view/stack_uam-97f2801a-fef9-5201-8ac0-002a3526797f?_g=(time:(from:'$earliest$',mode:absolute,to:'$latest$'))"
+                            }
+                        ]
+                    }
+                }
+            }
+        ],
+        "datafeeds": [
+            {
+                "id": "datafeed-stack_uam_failed_logins",
+                "job_id": "stack_uam_failed_logins",
+                "config": {
+                    "job_id": "stack_uam_failed_logins",
+                    "indices": [
+                        "logs-stack_uam.kibana_activity*"
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {
+                                    "term": {
+                                        "data_stream.dataset": "stack_uam.kibana_activity"
+                                    }
+                                },
+                                {
+                                    "term": {
+                                        "stack_uam.authentication_failed": true
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "query_delay": "10m",
+                    "frequency": "5m"
+                }
+            },
+            {
+                "id": "datafeed-stack_uam_unusual_user_activity",
+                "job_id": "stack_uam_unusual_user_activity",
+                "config": {
+                    "job_id": "stack_uam_unusual_user_activity",
+                    "indices": [
+                        "logs-stack_uam.kibana_activity*"
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {
+                                    "term": {
+                                        "data_stream.dataset": "stack_uam.kibana_activity"
+                                    }
+                                },
+                                {
+                                    "bool": {
+                                        "must_not": [
+                                            {
+                                                "term": {
+                                                    "stack_uam.actor.type": "service_account"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "query_delay": "10m",
+                    "frequency": "5m"
+                }
+            },
+            {
+                "id": "datafeed-stack_uam_rare_user_action",
+                "job_id": "stack_uam_rare_user_action",
+                "config": {
+                    "job_id": "stack_uam_rare_user_action",
+                    "indices": [
+                        "logs-stack_uam.kibana_activity*"
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {
+                                    "term": {
+                                        "data_stream.dataset": "stack_uam.kibana_activity"
+                                    }
+                                },
+                                {
+                                    "bool": {
+                                        "must_not": [
+                                            {
+                                                "term": {
+                                                    "stack_uam.actor.type": "service_account"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "query_delay": "10m",
+                    "frequency": "5m"
+                }
+            },
+            {
+                "id": "datafeed-stack_uam_unusual_search_volume",
+                "job_id": "stack_uam_unusual_search_volume",
+                "config": {
+                    "job_id": "stack_uam_unusual_search_volume",
+                    "indices": [
+                        "logs-stack_uam.search_requests*"
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {
+                                    "term": {
+                                        "data_stream.dataset": "stack_uam.search_requests"
+                                    }
+                                },
+                                {
+                                    "bool": {
+                                        "must_not": [
+                                            {
+                                                "term": {
+                                                    "stack_uam.origination": "kibana_task"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "query_delay": "10m",
+                    "frequency": "5m"
+                }
+            },
+            {
+                "id": "datafeed-stack_uam_rare_index_for_user",
+                "job_id": "stack_uam_rare_index_for_user",
+                "config": {
+                    "job_id": "stack_uam_rare_index_for_user",
+                    "indices": [
+                        "logs-stack_uam.search_requests*"
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {
+                                    "term": {
+                                        "data_stream.dataset": "stack_uam.search_requests"
+                                    }
+                                },
+                                {
+                                    "bool": {
+                                        "must_not": [
+                                            {
+                                                "term": {
+                                                    "stack_uam.origination": "kibana_task"
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "query_delay": "10m",
+                    "frequency": "5m"
+                }
+            },
+            {
+                "id": "datafeed-stack_uam_slow_search_latency",
+                "job_id": "stack_uam_slow_search_latency",
+                "config": {
+                    "job_id": "stack_uam_slow_search_latency",
+                    "indices": [
+                        "logs-stack_uam.slow_searches*"
+                    ],
+                    "query": {
+                        "bool": {
+                            "filter": [
+                                {
+                                    "term": {
+                                        "data_stream.dataset": "stack_uam.slow_searches"
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "query_delay": "10m",
+                    "frequency": "5m"
+                }
+            }
+        ]
+    },
+    "id": "stack_uam-anomaly_detection",
+    "migrationVersion": {
+        "search": "7.9.3"
+    },
+    "references": [],
+    "type": "ml-module"
+}

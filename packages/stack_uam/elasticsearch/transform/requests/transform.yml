@@ -1,0 +1,168 @@
+---
+# Maps Kibana events to Elasticsearch requests. Kibana tags every Elasticsearch request it issues while
+# serving a user request with an X-Opaque-Id whose first segment is the Kibana request id, which is also
+# the trace.id of the Kibana audit events of that request. This pivot groups both sides by that id and
+# produces one document per Kibana request: who did what on which Kibana resource (by name) and which
+# indices were searched as a consequence.
+source:
+  index:
+    - logs-stack_uam.kibana_activity*
+    - logs-stack_uam.search_requests*
+  query:
+    bool:
+      filter:
+        - exists:
+            field: stack_uam.request_id
+        - terms:
+            data_stream.dataset:
+              - stack_uam.kibana_activity
+              - stack_uam.search_requests
+dest:
+  index: logs-stack_uam.requests-1
+  pipeline: '{{ ingestPipelineName "requests" }}'
+  aliases:
+    - alias: logs-stack_uam.requests
+      move_on_creation: true
+pivot:
+  group_by:
+    stack_uam.request_id:
+      terms:
+        field: stack_uam.request_id
+  aggregations:
+    "@timestamp":
+      min:
+        field: "@timestamp"
+    stack_uam.request:
+      scripted_metric:
+        # Only the first max_docs events of a request are kept in memory for the detail (resources, indices, endpoints);
+        # the counters, the widest time window and the end time are computed over every event. Bounds the memory used by
+        # a single request that fans out into thousands of searches.
+        params:
+          max_docs: 2000
+        init_script: "state.docs = new ArrayList(); state.c = ['k': 0, 'e': 0, 'denied': 0, 'writes': 0, 'mw': -1L, 'end': null];"
+        map_script: |
+          Map d = new HashMap();
+          def s = params._source;
+          d.ts = s['@timestamp'];
+          d.dataset = s.data_stream != null ? s.data_stream.dataset : null;
+          d.user = s.user != null ? s.user.name : null;
+          d.roles = s.user != null ? s.user.roles : null;
+          d.action = s.event != null ? s.event.action : null;
+          d.outcome = s.event != null ? s.event.outcome : null;
+          if (s.kibana != null) { d.space = s.kibana.space_id; d.session = s.kibana.session_id; }
+          if (s.stack_uam != null) {
+            d.domain = s.stack_uam.domain;
+            d.operation = s.stack_uam.operation;
+            d.denied = s.stack_uam.denied;
+            d.resource = s.stack_uam.resource;
+            d.application = s.stack_uam.application;
+            d.origination = s.stack_uam.origination;
+            d.deployment = s.stack_uam.deployment;
+            if (s.stack_uam.client != null) { d.client_ip = s.stack_uam.client.ip; }
+            if (s.stack_uam.search != null) {
+              d.index = s.stack_uam.search.index;
+              d.endpoint = s.stack_uam.search.endpoint;
+              if (s.stack_uam.search.date_range != null) { d.window = s.stack_uam.search.date_range.duration; }
+            }
+          }
+          if (s.source != null && d.client_ip == null) { d.client_ip = s.source.ip; }
+          Map c = state.c;
+          if (d.dataset == 'stack_uam.kibana_activity') {
+            c.k += 1;
+            if (d.denied == true) { c.denied += 1; }
+            if (d.operation == 'creation' || d.operation == 'change' || d.operation == 'deletion') { c.writes += 1; }
+          } else {
+            c.e += 1;
+            if (d.window instanceof Number && ((Number) d.window).longValue() > (long) c.mw) { c.mw = ((Number) d.window).longValue(); }
+          }
+          if (d.ts != null && (c.end == null || d.ts.toString().compareTo(c.end.toString()) > 0)) { c.end = d.ts; }
+          if (state.docs.size() < params.max_docs) { state.docs.add(d); }
+        combine_script: "return ['docs': state.docs, 'c': state.c];"
+        reduce_script: |
+          List all = new ArrayList();
+          int kibanaEvents = 0; int esSearches = 0; int denied = 0; int writes = 0; long maxWindow = -1L; def end = null;
+          for (s in states) {
+            if (s == null) { continue; }
+            all.addAll(s.docs); Map c = s.c;
+            kibanaEvents += (int) c.k; esSearches += (int) c.e; denied += (int) c.denied; writes += (int) c.writes;
+            if (((Number) c.mw).longValue() > maxWindow) { maxWindow = ((Number) c.mw).longValue(); }
+            if (c.end != null && (end == null || c.end.toString().compareTo(end.toString()) > 0)) { end = c.end; }
+          }
+          all.sort((a, b) -> {
+            String x = a.ts == null ? '' : a.ts.toString(); String y = b.ts == null ? '' : b.ts.toString(); return x.compareTo(y);
+          });
+          Map out = new HashMap();
+          Set actions = new LinkedHashSet(); Set domains = new LinkedHashSet(); Set operations = new LinkedHashSet();
+          Set resTypes = new LinkedHashSet(); Set resTitles = new LinkedHashSet(); Set resIds = new LinkedHashSet();
+          Set indices = new LinkedHashSet(); Set endpoints = new LinkedHashSet(); Set roles = new LinkedHashSet();
+          Map primary = null; int primaryRank = 100;
+          Map rank = ['dashboard': 0, 'lens': 1, 'visualization': 1, 'map': 1, 'search': 2, 'canvas-workpad': 2, 'index-pattern': 3];
+          for (d in all) {
+            if (d.user != null && out.user == null) { out.user = d.user; }
+            if (d.deployment != null && out.deployment == null) { out.deployment = d.deployment; }
+            if (d.roles instanceof List) { roles.addAll(d.roles); } else if (d.roles != null) { roles.add(d.roles); }
+            if (d.space != null && out.space_id == null) { out.space_id = d.space; }
+            if (d.session != null && out.session_id == null) { out.session_id = d.session; }
+            if (d.client_ip != null && out.client_ip == null) { out.client_ip = d.client_ip; }
+            if (d.dataset == 'stack_uam.kibana_activity') {
+              if (d.action != null) { actions.add(d.action); }
+              if (d.domain != null) { domains.add(d.domain); }
+              if (d.operation != null) { operations.add(d.operation); }
+              if (d.resource instanceof Map) {
+                Map r = d.resource;
+                if (r.type != null) { resTypes.add(r.type); }
+                if (r.title != null) { resTitles.add(r.title); }
+                if (r.id != null) { resIds.add(r.id); }
+                if (r.type != null) {
+                  int rk = rank.containsKey(r.type) ? rank.get(r.type) : 50;
+                  if (rk < primaryRank) { primaryRank = rk; primary = r; }
+                }
+              }
+            } else {
+              if (d.index instanceof List) { indices.addAll(d.index); } else if (d.index != null) { indices.add(d.index); }
+              if (d.endpoint != null) { endpoints.add(d.endpoint); }
+              if (d.application != null && out.application == null) { out.application = d.application; }
+              if (d.origination != null && out.origination == null) { out.origination = d.origination; }
+            }
+          }
+          out.kibana_event_count = kibanaEvents;
+          out.es_search_count = esSearches;
+          out.denied_count = denied;
+          out.write_count = writes;
+          out.actions = new ArrayList(actions);
+          out.domains = new ArrayList(domains);
+          out.operations = new ArrayList(operations);
+          out.resource_types = new ArrayList(resTypes);
+          out.resource_titles = new ArrayList(resTitles);
+          out.resource_ids = new ArrayList(resIds);
+          out.indices = new ArrayList(indices);
+          out.endpoints = new ArrayList(endpoints);
+          out.roles = new ArrayList(roles);
+          if (maxWindow >= 0) { out.max_time_window_ms = maxWindow; }
+          if (primary != null) {
+            Map p = new HashMap();
+            p.type = primary.type; p.type_label = primary.type_label; p.title = primary.title; p.id = primary.id;
+            out.primary_resource = p;
+          }
+          out.correlated = kibanaEvents > 0 && esSearches > 0;
+          if (end != null) { out.end = end; }
+          return out;
+# Documents older than this are deleted from the destination index by the transform itself (the destination
+# is a plain index, not a data stream, so ILM does not apply). Change with POST _transform/<id>/_update.
+retention_policy:
+  time:
+    field: "@timestamp"
+    max_age: 90d
+frequency: 1m
+sync:
+  time:
+    field: event.ingested
+    delay: 120s
+settings:
+  deduce_mappings: false
+  unattended: true
+  max_page_search_size: 1000
+_meta:
+  managed: true
+  fleet_transform_version: 0.6.0
+  run_as_kibana_system: false

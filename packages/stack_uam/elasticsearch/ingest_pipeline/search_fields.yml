@@ -1,0 +1,265 @@
+---
+description: >-
+  Stack UAM - Query analysis. Scans the body of a search request (stack_uam.search.query) and extracts the fields
+  it filters on, aggregates on, sorts by and returns, the query and aggregation types used, the requested size
+  and a fingerprint of the query shape. Works on truncated bodies and on _msearch NDJSON. ES|QL queries are
+  tokenised for field names. Called by the search_requests and slow_searches pipelines.
+processors:
+  - set:
+      tag: set_language_esql
+      field: stack_uam.search.language
+      value: esql
+      if: ctx.stack_uam?.search?.endpoint == 'query'
+  - set:
+      tag: set_language_sql
+      field: stack_uam.search.language
+      value: sql
+      if: ctx.stack_uam?.search?.endpoint == 'sql'
+  - set:
+      tag: set_language_eql
+      field: stack_uam.search.language
+      value: eql
+      if: ctx.stack_uam?.search?.endpoint == 'eql/search'
+  - set:
+      tag: set_language_dsl
+      field: stack_uam.search.language
+      value: dsl
+      override: false
+      if: ctx.stack_uam?.search?.query instanceof String
+  - script:
+      tag: script_query_fields
+      lang: painless
+      description: Tokenise the request body and collect fields, query types, aggregation types, size and the query shape.
+      if: ctx.stack_uam?.search?.query instanceof String && ctx.stack_uam.search.query.length() > 1
+      params:
+        leaf_queries: [term, terms, terms_set, match, match_phrase, match_phrase_prefix, match_bool_prefix, range, prefix, wildcard, regexp, fuzzy,
+                       span_term, geo_distance, geo_bounding_box, geo_shape, geo_polygon, shape, intervals, more_like_this]
+        field_value_queries: [exists, knn, rank_feature, distance_feature, nested, collapse, field_value_factor, semantic, sparse_vector, text_expansion, weighted_tokens]
+        fields_list_queries: [multi_match, query_string, simple_query_string, combined_fields]
+        compound_queries: [bool, dis_max, boosting, constant_score, function_score, nested, has_child, has_parent, script_score, pinned, rule, match_all, match_none,
+                           ids, script, percolate, wrapper, span_near, span_or, span_not, span_first, span_multi, span_containing, span_within, parent_id]
+        geo_skip: [distance, distance_type, validation_method, ignore_unmapped, _name, boost, relation, strategy, order, unit, top_left, bottom_right, type, coordinates, shape, indexed_shape]
+        sort_skip: [_score, _doc, _geo_distance, _script, order, missing, unmapped_type, mode, nested, format, numeric_type]
+        agg_params: [field, script, size, order, missing, missing_bucket, min_doc_count, shard_size, include, exclude, value_type, format, interval, calendar_interval,
+                     fixed_interval, ranges, keyed, percents, precision, precision_threshold, time_zone, offset, extended_bounds, hard_bounds, sources, after, sort, from, _source]
+        esql_keywords: [FROM, ROW, SHOW, WHERE, STATS, INLINESTATS, BY, KEEP, DROP, SORT, LIMIT, EVAL, RENAME, DISSECT, GROK, ENRICH, MV_EXPAND, LOOKUP, JOIN, ON, WITH,
+                        METADATA, AS, AND, OR, NOT, ASC, DESC, NULLS, FIRST, LAST, LIKE, RLIKE, IN, IS, NULL, TRUE, FALSE, INFO, FORK, FUSE, COMPLETION, RERANK, SAMPLE,
+                        CHANGE_POINT, APPEND_SEPARATOR, TS, FULL, LEFT, RIGHT, INNER, SET, PROMPT, SCORE, KEY, EXPLAIN, GROUP, USING, _index, _id, _source, _score, _version]
+      source: |
+        // ------------------------------------------------------------------ helpers
+        boolean isIdentStart(char c) { return Character.isLetter(c) || c == (char)'_' || c == (char)'@'; }
+        boolean isIdentPart(char c) { return Character.isLetterOrDigit(c) || c == (char)'_' || c == (char)'.' || c == (char)'@' || c == (char)'-' || c == (char)'*' || c == (char)':'; }
+        String cleanField(String f) {
+          if (f == null) { return null; }
+          int caret = f.indexOf('^');
+          if (caret > 0) { f = f.substring(0, caret); }
+          f = f.trim();
+          if (f.length() == 0 || f.length() > 256) { return null; }
+          if (f.startsWith('_') && !f.equals('_id') && !f.equals('_index')) { return null; }
+          return f;
+        }
+        void addField(Map out, String kind, String f) {
+          f = cleanField(f);
+          if (f == null) { return; }
+          ((Set) out.get(kind)).add(f);
+          ((Set) out.get('all')).add(f);
+        }
+        // Walk the ES|QL text and collect identifiers that are not keywords, functions, literals, index names or new column names.
+        void esqlFields(Map out, String q, Set keywords) {
+          int n = q.length(); int i = 0; boolean afterFrom = false; Set aliases = new HashSet();
+          while (i < n) {
+            char c = q.charAt(i);
+            if (c == (char)'"') { int k = q.indexOf('"', i + 1); i = k < 0 ? n : k + 1; continue; }
+            if (c == (char)'|') { afterFrom = false; i++; continue; }
+            if (c == (char)'`') {
+              int k = q.indexOf('`', i + 1); if (k < 0) { break; }
+              if (!afterFrom) { addField(out, 'query', q.substring(i + 1, k)); }
+              i = k + 1; continue;
+            }
+            if (isIdentStart(c)) {
+              int j = i + 1;
+              while (j < n && isIdentPart(q.charAt(j))) { j++; }
+              String tok = q.substring(i, j);
+              int k = j; while (k < n && Character.isWhitespace(q.charAt(k))) { k++; }
+              char next = k < n ? q.charAt(k) : (char)' ';
+              char next2 = k + 1 < n ? q.charAt(k + 1) : (char)' ';
+              String up = tok.toUpperCase(Locale.ROOT);
+              if (up.equals('FROM') || up.equals('TS')) { afterFrom = true; }
+              else if (keywords.contains(up)) { afterFrom = afterFrom && (up.equals('METADATA') == false); }
+              else if (next == (char)'(') { ((Set) out.get('functions')).add(up); }
+              else if (next == (char)'=' && next2 != (char)'=') { aliases.add(tok); }
+              else if (!afterFrom && !Character.isDigit(tok.charAt(0))) { addField(out, 'query', tok); }
+              i = j; continue;
+            }
+            if (Character.isDigit(c)) { int j = i + 1; while (j < n && isIdentPart(q.charAt(j))) { j++; } i = j; continue; }
+            i++;
+          }
+          ((Set) out.get('query')).removeAll(aliases);
+          ((Set) out.get('all')).removeAll(aliases);
+        }
+        // ------------------------------------------------------------------ JSON scanner
+        Map out = new HashMap();
+        for (k in ['query', 'aggregation', 'sort', 'returned', 'runtime', 'all', 'query_types', 'aggregation_types', 'functions']) { out.put(k, new LinkedHashSet()); }
+        Set leafQ = new HashSet(params.leaf_queries); Set fieldValueQ = new HashSet(params.field_value_queries); Set fieldsListQ = new HashSet(params.fields_list_queries);
+        Set compoundQ = new HashSet(params.compound_queries); Set geoSkip = new HashSet(params.geo_skip); Set sortSkip = new HashSet(params.sort_skip); Set esqlKw = new HashSet(params.esql_keywords); Set aggParams = new HashSet(params.agg_params);
+        String body = ctx.stack_uam.search.query;
+        int n = body.length() > 200000 ? 200000 : body.length();
+        // Stack of open containers. Entry: [0] '{' or '[', [1] name (key it was opened under, inherited from the array for array items),
+        // [2] inside an aggregations block, [3] this object is an aggregation type (aggs -> name -> type).
+        List stack = new ArrayList();
+        String pendingKey = null;
+        boolean expectKey = false;
+        int aggCount = 0; long size = -1L; long from = -1L; String trackTotal = null; boolean sourceFalse = false;
+        int i = 0;
+        while (i < n) {
+          char c = body.charAt(i);
+          List top = stack.isEmpty() ? null : (List) stack.get(stack.size() - 1);
+          String cont = top == null ? null : (String) top.get(1);
+          boolean inArray = top != null && top.get(0).equals('[');
+          boolean inAggs = top != null && Boolean.TRUE.equals(top.get(2));
+          boolean contIsAggType = top != null && Boolean.TRUE.equals(top.get(3));
+          String cont2 = stack.size() >= 2 ? (String) ((List) stack.get(stack.size() - 2)).get(1) : null;
+          if (c == (char)'{' || c == (char)'[') {
+            String name = inArray ? cont : pendingKey;
+            boolean parentIsAggs = cont != null && !inArray && (cont.equals('aggs') || cont.equals('aggregations'));
+            boolean isAggType = c == (char)'{' && name != null && !inArray && cont2 != null && (cont2.equals('aggs') || cont2.equals('aggregations'))
+                                && !name.equals('aggs') && !name.equals('aggregations') && !name.equals('meta');
+            if (c == (char)'{' && parentIsAggs && name != null) { aggCount++; }
+            if (isAggType) { ((Set) out.get('aggregation_types')).add(name); }
+            else if (name != null && !inArray && (leafQ.contains(name) || fieldValueQ.contains(name) || fieldsListQ.contains(name) || compoundQ.contains(name))) {
+              ((Set) out.get('query_types')).add(name);
+            }
+            List entry = new ArrayList(); entry.add(c == (char)'{' ? '{' : '['); entry.add(name);
+            entry.add(inAggs || (name != null && !inArray && (name.equals('aggs') || name.equals('aggregations')))); entry.add(isAggType);
+            stack.add(entry);
+            expectKey = c == (char)'{';
+            pendingKey = null; i++; continue;
+          }
+          if (c == (char)'}' || c == (char)']') {
+            if (!stack.isEmpty()) { stack.remove(stack.size() - 1); }
+            expectKey = false; pendingKey = null; i++; continue;
+          }
+          if (c == (char)',') { expectKey = top != null && !inArray; pendingKey = null; i++; continue; }
+          if (c == (char)':') { expectKey = false; i++; continue; }
+          if (c == (char)'"') {
+            StringBuilder sb = new StringBuilder(); int j = i + 1;
+            while (j < n) {
+              char d = body.charAt(j);
+              if (d == (char)'\\') {
+                char e = j + 1 < n ? body.charAt(j + 1) : (char)' ';
+                if (e == (char)'u') { sb.append((char)' '); j += 6; continue; }
+                if (e == (char)'n' || e == (char)'t' || e == (char)'r') { sb.append((char)' '); } else { sb.append(e); }
+                j += 2; continue;
+              }
+              if (d == (char)'"') { break; }
+              sb.append(d); j++;
+            }
+            String s = sb.toString(); i = j + 1;
+            if (expectKey && !inArray) {
+              // ---- object key
+              pendingKey = s; expectKey = false;
+              if (cont != null && !contIsAggType) {
+                if (leafQ.contains(cont)) {
+                  if (!(cont.startsWith('geo_') && geoSkip.contains(s)) && !s.equals('_name') && !s.equals('boost') && !(inAggs && aggParams.contains(s))) { addField(out, 'query', s); }
+                } else if (cont.equals('sort')) { if (!sortSkip.contains(s)) { addField(out, 'sort', s); } }
+                else if (cont.equals('runtime_mappings')) { addField(out, 'runtime', s); }
+                else if (cont.equals('script_fields')) { addField(out, 'returned', s); }
+                else if (cont.equals('fields') && cont2 != null && cont2.equals('highlight')) { addField(out, 'returned', s); }
+              }
+              continue;
+            }
+            // ---- string value
+            if (!inArray && pendingKey != null) {
+              if (pendingKey.equals('field') || pendingKey.equals('path')) {
+                if (contIsAggType) { addField(out, 'aggregation', s); }
+                else if (cont != null && (fieldValueQ.contains(cont) || cont.equals('collapse') || cont.equals('nested'))) { addField(out, 'query', s); }
+                else if (cont != null && (cont.equals('docvalue_fields') || cont.equals('fields') || cont.equals('_source') || cont.equals('stored_fields'))) { addField(out, 'returned', s); }
+                else if (cont != null && cont.equals('_geo_distance')) { addField(out, 'sort', s); }
+                else if (inAggs) { addField(out, 'aggregation', s); }
+                else { addField(out, 'query', s); }
+              } else if (pendingKey.equals('default_field')) { addField(out, 'query', s); }
+              else if (stack.size() == 1) {
+                if (pendingKey.equals('_source')) { addField(out, 'returned', s); }
+                else if (pendingKey.equals('track_total_hits')) { trackTotal = s; }
+                else if (pendingKey.equals('query') && 'esql'.equals(ctx.stack_uam.search.language)) { esqlFields(out, s, esqlKw); }
+                else if (pendingKey.equals('index') && ctx.stack_uam.search.index == null) { ctx.stack_uam.search.index = s; }
+              }
+              pendingKey = null;
+            } else if (inArray && cont != null) {
+              if (cont.equals('fields') && cont2 != null && fieldsListQ.contains(cont2)) { addField(out, 'query', s); }
+              else if (cont.equals('fields') && cont2 != null && cont2.equals('collapse')) { addField(out, 'query', s); }
+              else if (cont.equals('fields') || cont.equals('_source') || cont.equals('docvalue_fields') || cont.equals('stored_fields')) { addField(out, 'returned', s); }
+              else if (cont.equals('includes') && cont2 != null && cont2.equals('_source')) { addField(out, 'returned', s); }
+              else if (cont.equals('sort')) { if (!sortSkip.contains(s)) { addField(out, 'sort', s); } }
+              else if (cont.equals('index') && stack.size() == 2 && ctx.stack_uam.search.index == null) { ctx.stack_uam.search.index = s; }
+            }
+            continue;
+          }
+          // ---- number / literal value
+          if (Character.isDigit(c) || c == (char)'-' || Character.isLetter(c)) {
+            int j = i + 1;
+            while (j < n && (Character.isLetterOrDigit(body.charAt(j)) || body.charAt(j) == (char)'.' || body.charAt(j) == (char)'-' || body.charAt(j) == (char)'+')) { j++; }
+            String lit = body.substring(i, j); i = j;
+            if (pendingKey != null && stack.size() == 1) {
+              try {
+                if (pendingKey.equals('size')) { size = Long.parseLong(lit); }
+                else if (pendingKey.equals('from')) { from = Long.parseLong(lit); }
+                else if (pendingKey.equals('track_total_hits')) { trackTotal = lit; }
+                else if (pendingKey.equals('_source') && lit.equals('false')) { sourceFalse = true; }
+              } catch (NumberFormatException e) { lit = null; }
+            }
+            pendingKey = null; continue;
+          }
+          i++;
+        }
+        // ------------------------------------------------------------------ output
+        Map fields = new HashMap();
+        for (k in ['query', 'aggregation', 'sort', 'returned', 'runtime', 'all']) {
+          Set s = (Set) out.get(k);
+          if (!s.isEmpty()) { fields.put(k, new ArrayList(s)); }
+        }
+        if (!fields.isEmpty()) { ctx.stack_uam.search.put('fields', fields); }
+        ctx.stack_uam.search.put('field_count', ((Set) out.get('all')).size());
+        if (!((Set) out.get('query_types')).isEmpty()) { ctx.stack_uam.search.put('query_types', new ArrayList((Set) out.get('query_types'))); }
+        if (!((Set) out.get('aggregation_types')).isEmpty()) { ctx.stack_uam.search.put('aggregation_types', new ArrayList((Set) out.get('aggregation_types'))); }
+        if (!((Set) out.get('functions')).isEmpty()) { ctx.stack_uam.search.put('functions', new ArrayList((Set) out.get('functions'))); }
+        ctx.stack_uam.search.put('aggregation_count', aggCount);
+        ctx.stack_uam.search.put('has_aggregations', aggCount > 0);
+        if (size >= 0) { ctx.stack_uam.search.put('size', size); }
+        if (from >= 0) { ctx.stack_uam.search.put('from', from); }
+        if (trackTotal != null) { ctx.stack_uam.search.put('track_total_hits', trackTotal); }
+        if (sourceFalse) { ctx.stack_uam.search.put('source_disabled', true); }
+        // Shape: what the query does, independent of the values it searches for.
+        List qt = new ArrayList((Set) out.get('query_types')); Collections.sort(qt);
+        List at = new ArrayList((Set) out.get('aggregation_types')); Collections.sort(at);
+        List qf = new ArrayList((Set) out.get('query')); Collections.sort(qf);
+        List af = new ArrayList((Set) out.get('aggregation')); Collections.sort(af);
+        StringBuilder shape = new StringBuilder();
+        shape.append(ctx.stack_uam.search.language == null ? 'dsl' : ctx.stack_uam.search.language);
+        if (!qt.isEmpty()) { shape.append(' query:').append(String.join(',', qt)); }
+        if (!qf.isEmpty()) { shape.append(' on:').append(String.join(',', qf)); }
+        if (!at.isEmpty()) { shape.append(' aggs:').append(String.join(',', at)); }
+        if (!af.isEmpty()) { shape.append(' by:').append(String.join(',', af)); }
+        if (size >= 0) { shape.append(' size:').append(size); }
+        String sh = shape.toString();
+        ctx.stack_uam.search.put('shape', sh.length() > 1024 ? sh.substring(0, 1024) : sh);
+  - fingerprint:
+      tag: fingerprint_shape
+      fields:
+        - stack_uam.search.shape
+      target_field: stack_uam.search.shape_id
+      method: MD5
+      ignore_missing: true
+  - split:
+      tag: split_index_from_body
+      field: stack_uam.search.index
+      separator: ','
+      if: ctx.stack_uam?.search?.index instanceof String
+on_failure:
+  - append:
+      tag: on_failure_append_error_message
+      field: error.message
+      value: >-
+        Query analysis processor '{{{ _ingest.on_failure_processor_type }}}'
+        {{{#_ingest.on_failure_processor_tag}}}with tag '{{{ _ingest.on_failure_processor_tag }}}'
+        {{{/_ingest.on_failure_processor_tag}}}failed with message '{{{ _ingest.on_failure_message }}}'

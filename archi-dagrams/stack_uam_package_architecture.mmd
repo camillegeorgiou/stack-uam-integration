@@ -1,0 +1,59 @@
+flowchart LR
+    subgraph MON["Monitored cluster(s)"]
+        direction TB
+        U[/"People, API clients,<br/>Kibana background tasks"/]
+        KB["Kibana<br/>audit log (JSON)"]
+        ES["Elasticsearch<br/>audit log + search slow log"]
+        U -->|"click, login, search"| KB
+        KB -->|"ES request carrying<br/>X-Opaque-Id = trace.id"| ES
+    end
+
+    subgraph SHIP["Collection"]
+        direction TB
+        AG["Elastic Agent<br/>Kibana + Elasticsearch integrations"]
+        CL["or Cloud Hosted<br/>Logs and metrics shipping"]
+    end
+    KB --> AG
+    ES --> AG
+    KB -.-> CL
+    ES -.-> CL
+
+    subgraph UAM["Monitoring cluster: Stack UAM package"]
+        direction TB
+        subgraph SRC["Source data streams"]
+            KA["logs-kibana.audit-*"]
+            EA["logs-elasticsearch.audit-*"]
+            SL["logs-elasticsearch.slowlog-*"]
+            SM["Stack Monitoring<br/>node stats (optional)"]
+        end
+        subgraph T1["Stage 1: continuous transforms, every 1 min, 5 min delay"]
+            KACT["kibana_activity<br/>1:1 + pipeline<br/>90 d"]
+            SREQ["search_requests<br/>1:1 + pipeline<br/>30 d"]
+            SSRCH["slow_searches<br/>1:1 + pipeline<br/>30 d"]
+        end
+        subgraph T2["Stage 2: derived, 2 min behind"]
+            REQ["requests<br/>pivot by request id<br/>90 d"]
+            RES["kibana_resources<br/>lookup index"]
+            NT["node_tiers<br/>lookup index"]
+        end
+        DASH["7 ES|QL dashboards<br/>Executive Summary, Overview, Saved Objects,<br/>Authentication, Search Activity, Query Analysis, Requests"]
+        ML["ML module<br/>(optional anomaly jobs)"]
+
+        KA --> KACT
+        EA --> SREQ
+        SL --> SSRCH
+        SM --> NT
+        KACT --> REQ
+        SREQ --> REQ
+        KACT --> RES
+        KACT --> DASH
+        SREQ --> DASH
+        SSRCH --> DASH
+        REQ --> DASH
+        RES -->|"LOOKUP JOIN<br/>saved object id"| DASH
+        NT -->|"LOOKUP JOIN<br/>node id"| DASH
+        KACT --> ML
+        SREQ --> ML
+    end
+    AG --> SRC
+    CL -.-> SRC

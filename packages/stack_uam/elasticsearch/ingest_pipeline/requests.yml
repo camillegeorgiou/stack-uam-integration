@@ -1,0 +1,95 @@
+---
+description: >-
+  Stack UAM - Kibana requests mapped to Elasticsearch searches. Applied to the documents produced by the requests
+  pivot transform (one document per Kibana request id).
+processors:
+  - set:
+      tag: set_data_stream_type
+      field: data_stream.type
+      value: logs
+  - set:
+      tag: set_data_stream_dataset
+      field: data_stream.dataset
+      value: stack_uam.requests
+  - set:
+      tag: set_data_stream_namespace
+      field: data_stream.namespace
+      value: default
+  - set:
+      tag: set_event_dataset
+      field: event.dataset
+      value: stack_uam.requests
+  - set:
+      tag: set_event_module
+      field: event.module
+      value: stack_uam
+  - set:
+      tag: set_event_kind
+      field: event.kind
+      value: event
+  - set:
+      tag: set_event_ingested
+      field: event.ingested
+      value: "{{{_ingest.timestamp}}}"
+  - set:
+      tag: set_user_name
+      field: user.name
+      copy_from: stack_uam.request.user
+      ignore_empty_value: true
+  - set:
+      tag: set_deployment
+      field: stack_uam.deployment
+      copy_from: stack_uam.request.deployment
+      ignore_empty_value: true
+  - set:
+      tag: set_user_roles
+      field: user.roles
+      copy_from: stack_uam.request.roles
+      ignore_empty_value: true
+  - set:
+      tag: set_client_ip
+      field: client.ip
+      copy_from: stack_uam.request.client_ip
+      ignore_empty_value: true
+  - script:
+      tag: script_duration
+      lang: painless
+      description: Duration of the request (first to last correlated event) in nanoseconds.
+      if: ctx['@timestamp'] instanceof String && ctx.stack_uam?.request?.end instanceof String
+      source: |
+        long start = ZonedDateTime.parse(ctx['@timestamp']).toInstant().toEpochMilli();
+        long end = ZonedDateTime.parse(ctx.stack_uam.request.end).toInstant().toEpochMilli();
+        if (end >= start) {
+          ctx.event.put('duration', (end - start) * 1000000L);
+          ctx.stack_uam.request.put('duration_ms', end - start);
+        }
+  - set:
+      tag: set_origination_default
+      field: stack_uam.request.origination
+      value: kibana
+      override: false
+  - append:
+      tag: append_related_user
+      field: related.user
+      value: "{{{user.name}}}"
+      allow_duplicates: false
+      if: ctx.user?.name != null
+  - remove:
+      tag: remove_internal
+      field:
+        - stack_uam.request.user
+        - stack_uam.request.roles
+        - stack_uam.request.client_ip
+      ignore_missing: true
+on_failure:
+  - set:
+      tag: on_failure_set_event_kind
+      field: event.kind
+      value: pipeline_error
+  - append:
+      tag: on_failure_append_error_message
+      field: error.message
+      value: >-
+        Processor '{{{ _ingest.on_failure_processor_type }}}'
+        {{{#_ingest.on_failure_processor_tag}}}with tag '{{{ _ingest.on_failure_processor_tag }}}'
+        {{{/_ingest.on_failure_processor_tag}}}failed with message '{{{ _ingest.on_failure_message }}}'

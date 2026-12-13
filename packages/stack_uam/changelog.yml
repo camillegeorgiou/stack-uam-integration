@@ -1,0 +1,81 @@
+# newer versions go on top
+- version: "0.6.2"
+  changes:
+    - description: >-
+        Index lists that Kibana URL-encodes (APM sends logs-apm*%2Capm-*%2C...) are decoded, split and de-duplicated,
+        so each pattern is one index instead of one 150 character string. Kibana background tasks get a readable
+        application name (Alerting rule: ES query, APM telemetry, Fleet usage telemetry...) with the raw task type in
+        stack_uam.task. Query Analysis starts on human-originated requests (Origin control) so that one alerting rule
+        does not bury every real query; its field tables take the full width. Dashboard headers and sections as edited
+        in Kibana: all sections open, Overview section, compact header; Sankey panels say No results found when empty.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.6.1"
+  changes:
+    - description: >-
+        Self-managed clusters. stack_uam.deployment keeps a value already set on the source event (for example in the
+        logs-kibana.audit@custom, logs-elasticsearch.audit@custom and logs-elasticsearch.slowlog@custom pipelines),
+        then service.id, then the Elasticsearch cluster uuid (present on both the audit log and the slow log), then the
+        collecting host; previously the audit log and the slow log of one self-managed cluster got different values.
+        README: Kibana audit appender, self-managed log paths and naming a deployment; destination indices are
+        created with one shard by Fleet and by the transforms, the three shard template only applies to indices created
+        by hand.
+      type: bugfix
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.6.0"
+  changes:
+    - description: >-
+        Scale. search_requests and slow_searches destination indices use three primary shards (splittable to 30) and a
+        30 second refresh interval; the stored request body is dropped for Kibana background work (stack_uam.origination
+        kibana_task) once analysed, configurable in the search_requests pipeline (new field stack_uam.search.query_dropped);
+        the requests pivot bounds the events kept in memory per request (counts stay exact); larger transform pages.
+        Dashboards: headline KPI blocks with fixed 7, 30 and 90 day comparison tiles and a trend, a breakdown panel, an
+        explainer with an action per section, title and pillar cards. README: sizing, adding a cluster, stack upgrades.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.5.0"
+  changes:
+    - description: >-
+        Data tiers. slow_searches carries the tier of the shard when readable from the index name (searchable
+        snapshots); new node_tiers lookup index (from Stack Monitoring node statistics) gives the tier of the node
+        that ran the shard phase. search_requests and slow_searches carry the age of the oldest data a query asks
+        for (date_range.oldest_age_days, date_range.reach). Storage tiers section on the Search Activity dashboard.
+        New fields on existing indices: slow_searches stack_uam.search.tier, stack_uam.search.tier_source,
+        stack_uam.search.date_range.oldest_age_days, stack_uam.search.date_range.reach; search_requests
+        stack_uam.search.date_range.oldest_age_days, stack_uam.search.date_range.reach.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.4.0"
+  changes:
+    - description: >-
+        Executive Summary dashboard (adoption, content health, risk, data and performance). Machine learning module
+        with six anomaly detection jobs (failed logins, unusual user activity, rare user action, unusual search volume,
+        rare index for user, slow search latency). search_requests excludes DELETE calls on search endpoints.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.3.0"
+  changes:
+    - description: >-
+        Multi-cluster support (stack_uam.deployment / stack_uam.cluster.*), retention policies on every transform,
+        request bodies stored truncated to 2,048 characters, kibana_resources lookup index joining Kibana saved
+        object names to Elasticsearch searches, Sankey panels, shorter dashboards with collapsed detail sections.
+        search_requests no longer records Kibana housekeeping searches against system indices.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.2.0"
+  changes:
+    - description: >-
+        Query analysis: fields filtered, aggregated, sorted and returned, query and aggregation types, size and
+        query shape fingerprint extracted from search request bodies and slow log sources. Kibana background
+        tasks separated from user requests (origination kibana_task). Redesigned ES|QL dashboards with
+        descriptions, collapsible sections, Elastic brand colours and a new Query Analysis dashboard
+        (requires Kibana 9.1). Seven day backfill window.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
+- version: "0.1.0"
+  changes:
+    - description: >-
+        Initial release. Transforms, ingest pipelines and dashboards for Kibana saved object activity,
+        Kibana authentication activity, Elasticsearch search requests and search slow logs.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1

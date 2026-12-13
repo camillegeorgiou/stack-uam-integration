@@ -1,0 +1,224 @@
+- name: elasticsearch
+  type: group
+  fields:
+    - name: cluster.uuid
+      type: keyword
+      description: UUID of the cluster.
+    - name: cluster.name
+      type: keyword
+      description: Name of the cluster.
+    - name: node.id
+      type: keyword
+      description: ID of the node.
+    - name: node.name
+      type: keyword
+      description: Name of the node.
+    - name: index.name
+      type: keyword
+      description: Index name.
+    - name: index.id
+      type: keyword
+      description: Index id.
+    - name: shard.id
+      type: keyword
+      description: Id of the shard.
+    - name: slowlog
+      type: group
+      fields:
+        - name: id
+          type: keyword
+          description: X-Opaque-Id of the search request.
+        - name: took
+          type: keyword
+          description: Time it took to execute the query, as logged.
+        - name: duration
+          type: float
+          unit: ms
+          description: Time it took to execute the query, in milliseconds.
+        - name: types
+          type: keyword
+          description: Types.
+        - name: stats
+          type: keyword
+          description: Stats groups.
+        - name: search_type
+          type: keyword
+          description: Search type.
+        - name: source_query
+          type: keyword
+          description: Slow query.
+        - name: extra_source
+          type: keyword
+          description: Extra source information.
+        - name: total_hits
+          type: keyword
+          description: Total hits, as logged.
+        - name: total_shards
+          type: long
+          description: Total queried shards.
+        - name: routing
+          type: keyword
+          description: Routing.
+        - name: type
+          type: keyword
+          description: Type.
+        - name: source
+          type: keyword
+          description: Source of the query.
+- name: user.realm
+  type: keyword
+  description: Realm of the user that issued the search (requires index.search.slowlog.include.user).
+- name: kibana.saved_object.id
+  type: keyword
+  description: Id of the Kibana saved object (dashboard, visualization, ...) that issued the search, when known.
+- name: stack_uam
+  type: group
+  fields:
+    - name: deployment
+      type: keyword
+      description: >-
+        Deployment or cluster the event belongs to: service.id (the deployment id on Elastic Cloud Hosted, shared by
+        Elasticsearch and Kibana), otherwise the Elasticsearch cluster name or uuid, otherwise the Kibana host name.
+        Lets several monitored clusters share one Stack UAM installation.
+    - name: cluster.uuid
+      type: keyword
+      description: UUID of the Elasticsearch cluster that served the request.
+    - name: cluster.name
+      type: keyword
+      description: Name of the Elasticsearch cluster that served the request.
+    - name: search.query_truncated
+      type: boolean
+      description: True when the stored request body was cut to 2,048 characters. The analysis fields were computed on the full body.
+    - name: search.query_length
+      type: integer
+      description: Length in characters of the original request body when it was truncated.
+    - name: source.dataset
+      type: keyword
+      description: Dataset of the original event the activity record was derived from.
+    - name: origination
+      type: keyword
+      description: Where the search originated from, kibana (a user request in Kibana), kibana_task (Kibana background work such as alerting rules and Fleet tasks) or api (any other client).
+    - name: opaque_id
+      type: keyword
+      description: X-Opaque-Id of the request.
+    - name: request_id
+      type: keyword
+      description: Kibana request id, parsed from the X-Opaque-Id.
+    - name: application
+      type: keyword
+      description: Kibana application (dashboards, discover, lens, maps, ...) that issued the search, or other.
+    - name: execution_context.type
+      type: keyword
+      description: Kibana execution context type, parsed from the X-Opaque-Id.
+    - name: execution_context.id
+      type: keyword
+      description: Kibana execution context id (usually the saved object id), parsed from the X-Opaque-Id.
+    - name: execution_context.child
+      type: keyword
+      description: Child execution contexts (for example the Lens visualization), parsed from the X-Opaque-Id.
+    - name: search.index
+      type: keyword
+      description: Index the slow search was executed on.
+    - name: search.tier
+      type: keyword
+      description: >-
+        Data tier of the shard when it can be read from the index name: frozen (partial-* searchable snapshot) or
+        cold (restored-* searchable snapshot). Empty for hot and warm indices; join the node_tiers lookup index on
+        elasticsearch.node.id for those.
+    - name: search.tier_source
+      type: keyword
+      description: How search.tier was determined (index_name).
+    - name: search.phase
+      type: keyword
+      description: Search phase the slow log line was emitted for (query or fetch).
+    - name: search.duration
+      type: float
+      unit: ms
+      description: Time the search phase took on the shard, in milliseconds.
+    - name: search.hits
+      type: long
+      description: Total hits reported by the slow log.
+    - name: search.query
+      type: match_only_text
+      description: Source of the search request.
+    - name: search.language
+      type: keyword
+      description: Query language of the request, dsl, esql, sql or eql.
+    - name: search.fields.query
+      type: keyword
+      description: Fields the request filters or searches on (term, match, range, exists, multi_match fields...).
+    - name: search.fields.aggregation
+      type: keyword
+      description: Fields the request aggregates on.
+    - name: search.fields.sort
+      type: keyword
+      description: Fields the request sorts by.
+    - name: search.fields.returned
+      type: keyword
+      description: Fields explicitly requested in the response (_source, fields, docvalue_fields, script_fields).
+    - name: search.fields.runtime
+      type: keyword
+      description: Runtime fields defined in the request.
+    - name: search.fields.all
+      type: keyword
+      description: All fields referenced by the request.
+    - name: search.field_count
+      type: integer
+      description: Number of distinct fields referenced by the request.
+    - name: search.query_types
+      type: keyword
+      description: Query clause types used (bool, term, range, match_phrase, wildcard, ...).
+    - name: search.aggregation_types
+      type: keyword
+      description: Aggregation types used (terms, date_histogram, cardinality, ...).
+    - name: search.aggregation_count
+      type: integer
+      description: Number of aggregations in the request.
+    - name: search.has_aggregations
+      type: boolean
+      description: True when the request contains aggregations.
+    - name: search.functions
+      type: keyword
+      description: Functions used in an ES|QL query.
+    - name: search.size
+      type: long
+      description: Number of hits requested (size).
+    - name: search.from
+      type: long
+      description: Offset of the hits requested (from).
+    - name: search.track_total_hits
+      type: keyword
+      description: Value of track_total_hits in the request.
+    - name: search.source_disabled
+      type: boolean
+      description: True when the request disables _source.
+    - name: search.shape
+      type: keyword
+      ignore_above: 1024
+      description: Shape of the query, independent of the values searched for (language, query types, fields, aggregation types and fields, size).
+    - name: search.shape_id
+      type: keyword
+      description: Fingerprint of the query shape; identifies requests that do the same thing with different values.
+    - name: search.date_range.gte
+      type: date
+      description: Lower bound of the time window queried.
+    - name: search.date_range.lte
+      type: date
+      description: Upper bound of the time window queried.
+    - name: search.date_range.duration
+      type: long
+      unit: ms
+      description: Length of the time window queried, in milliseconds.
+    - name: search.date_range.window
+      type: keyword
+      description: Bucketed length of the time window queried (0-15m, 15m-1h, 1h-24h, 1d-7d, 7d-30d, 30d-90d, 90d+).
+    - name: search.date_range.oldest_age_days
+      type: long
+      unit: d
+      description: >-
+        Age, in days at the time of the search, of the oldest data the query asks for (time of the search minus the
+        lower bound of the range clause). The request side proxy for the data tier a search reaches: old data
+        normally lives in the warm, cold or frozen tier.
+    - name: search.date_range.reach
+      type: keyword
+      description: Bucketed oldest_age_days (under 7 days, 7 to 30 days, 30 to 90 days, 90 days to a year, over a year).

@@ -1,0 +1,10 @@
+start: true
+destination_index_template:
+  settings:
+    index:
+      codec: best_compression
+      refresh_interval: 30s
+  mappings:
+    # All fields used by the dashboards are mapped explicitly in fields/.
+    dynamic: false
+    date_detection: false

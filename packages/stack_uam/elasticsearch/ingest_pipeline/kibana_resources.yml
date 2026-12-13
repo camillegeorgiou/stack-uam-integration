@@ -1,0 +1,54 @@
+---
+description: >-
+  Stack UAM - Kibana saved object directory. Applied to the documents of the kibana_resources latest transform
+  (one document per saved object id). Keeps only the identity of the object so that the lookup index stays small.
+processors:
+  - set:
+      tag: set_data_stream_type
+      field: data_stream.type
+      value: logs
+  - set:
+      tag: set_data_stream_dataset
+      field: data_stream.dataset
+      value: stack_uam.kibana_resources
+  - set:
+      tag: set_data_stream_namespace
+      field: data_stream.namespace
+      value: default
+  - set:
+      tag: set_last_user
+      field: stack_uam.resource.last_user
+      copy_from: user.name
+      ignore_empty_value: true
+  - set:
+      tag: set_last_action
+      field: stack_uam.resource.last_action
+      copy_from: event.action
+      ignore_empty_value: true
+  - script:
+      tag: script_keep_identity
+      lang: painless
+      description: Keep only the saved object identity, name, space, deployment and the fields above.
+      source: |
+        // No @timestamp, event.* or user.* in the lookup document: LOOKUP JOIN overrides same-named fields of the
+        // joined side, and those fields must stay those of the search being joined.
+        Map out = new HashMap();
+        out.data_stream = ctx.data_stream;
+        Map so = new HashMap();
+        so.id = ctx.kibana.saved_object.id;
+        so.type = ctx.kibana.saved_object.type;
+        so.name = ctx.kibana.saved_object.name;
+        out.kibana = ['saved_object': so, 'space_id': ctx.kibana.space_id];
+        Map res = new HashMap();
+        res.title = ctx.kibana.saved_object.name;
+        res.last_seen = ctx['@timestamp'];
+        if (ctx.stack_uam?.resource?.type_label != null) { res.type_label = ctx.stack_uam.resource.type_label; }
+        if (ctx.stack_uam?.resource?.last_user != null) { res.last_user = ctx.stack_uam.resource.last_user; }
+        if (ctx.stack_uam?.resource?.last_action != null) { res.last_action = ctx.stack_uam.resource.last_action; }
+        out.stack_uam = ['resource': res];
+        for (k in new ArrayList(ctx.keySet())) { if (!k.startsWith('_')) { ctx.remove(k); } }
+        ctx.putAll(out);
+on_failure:
+  - set:
+      field: error.message
+      value: '{{{ _ingest.on_failure_message }}}'

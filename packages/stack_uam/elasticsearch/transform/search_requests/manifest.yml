@@ -1,0 +1,16 @@
+start: true
+destination_index_template:
+  settings:
+    index:
+      codec: best_compression
+      # High volume dataset: three primary shards keep each shard well under the recommended size at tens of millions of
+      # records; number_of_routing_shards allows splitting further (to 6, 10, 15 or 30) without reindexing. Changing these
+      # only affects a destination index created after the change. To rebuild: stop the transform, delete the index, create it
+      # again with an empty PUT so that this template applies (a transform creating its own destination always uses one
+      # shard), then _reset and _start the transform.
+      number_of_shards: 3
+      number_of_routing_shards: 30
+      refresh_interval: 30s
+  mappings:
+    dynamic: false
+    date_detection: false

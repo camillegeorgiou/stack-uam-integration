@@ -1,0 +1,345 @@
+---
+description: >-
+  Stack UAM - Kibana activity. Normalises Kibana audit events (https://www.elastic.co/docs/reference/kibana/kibana-audit-events)
+  copied by the kibana_activity transform. Classifies every event by its category / type / action into a resource
+  domain and an operation, resolves the resource (type, id, name) using the saved object name carried by the audit
+  event, flags authorization denials and derives time-of-day buckets and client geo location.
+processors:
+  - set:
+      tag: set_source_dataset
+      field: stack_uam.source.dataset
+      copy_from: event.dataset
+      ignore_empty_value: true
+  - set:
+      tag: set_data_stream_type
+      field: data_stream.type
+      value: logs
+  - set:
+      tag: set_data_stream_dataset
+      field: data_stream.dataset
+      value: stack_uam.kibana_activity
+  - set:
+      tag: set_data_stream_namespace
+      field: data_stream.namespace
+      value: default
+  - set:
+      tag: set_event_dataset
+      field: event.dataset
+      value: stack_uam.kibana_activity
+  - set:
+      tag: set_event_module
+      field: event.module
+      value: stack_uam
+  - set:
+      tag: set_event_kind
+      field: event.kind
+      value: event
+      override: false
+  - set:
+      tag: set_event_created
+      field: event.created
+      copy_from: "@timestamp"
+      override: false
+  - set:
+      tag: set_event_ingested
+      field: event.ingested
+      value: "{{{_ingest.timestamp}}}"
+  # --- Deployment / cluster identity, so that several monitored clusters can share one Stack UAM installation.
+  #     Precedence: a stack_uam.deployment already present on the source event (set by the operator in the
+  #     logs-kibana.audit@custom / logs-elasticsearch.audit@custom / logs-elasticsearch.slowlog@custom pipelines,
+  #     the recommended approach for self-managed clusters), then service.id (on Elastic Cloud Hosted the deployment
+  #     id, shared by the Elasticsearch and Kibana logs of one deployment), then the Elasticsearch cluster uuid
+  #     (present on both the audit log and the slow log; the cluster name is only on the slow log), then the host
+  #     the logs were collected from (for Kibana audit events, which carry no cluster identity).
+  - set:
+      tag: set_deployment
+      field: stack_uam.deployment
+      copy_from: service.id
+      ignore_empty_value: true
+      override: false
+  - set:
+      tag: set_deployment_cluster_uuid
+      field: stack_uam.deployment
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_deployment_cluster_name
+      field: stack_uam.deployment
+      copy_from: elasticsearch.cluster.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_deployment_host
+      field: stack_uam.deployment
+      copy_from: host.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_cluster_uuid
+      field: stack_uam.cluster.uuid
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+  - set:
+      tag: set_cluster_name
+      field: stack_uam.cluster.name
+      copy_from: elasticsearch.cluster.name
+      ignore_empty_value: true
+  # --- Correlation key shared with Elasticsearch audit events (trace.id == first segment of the X-Opaque-Id).
+  - set:
+      tag: set_request_id
+      field: stack_uam.request_id
+      copy_from: trace.id
+      ignore_empty_value: true
+  # --- Client IP: prefer the originating IP from X-Forwarded-For when Kibana sits behind a proxy.
+  - grok:
+      tag: grok_forwarded_ip
+      field: http.request.headers.x-forwarded-for
+      patterns:
+        - '^\s*%{IP:stack_uam.client.ip}'
+      ignore_missing: true
+      ignore_failure: true
+  - set:
+      tag: set_client_ip_fallback
+      field: stack_uam.client.ip
+      copy_from: client.ip
+      if: ctx.stack_uam?.client?.ip == null && ctx.client?.ip != null
+  - geoip:
+      tag: geoip_client
+      field: stack_uam.client.ip
+      target_field: client.geo
+      ignore_missing: true
+      if: ctx.client?.geo == null
+  # --- Classification according to the Kibana audit event reference.
+  - script:
+      tag: script_classify
+      lang: painless
+      description: >-
+        Derive stack_uam.domain / operation / resource from event.category, event.type, event.action, the message
+        and the kibana.saved_object fields.
+      params:
+        type_labels:
+          dashboard: Dashboard
+          index-pattern: Data view
+          visualization: Visualization
+          lens: Lens visualization
+          map: Map
+          search: Discover session
+          query: Saved query
+          canvas-workpad: Canvas workpad
+          canvas-element: Canvas element
+          graph-workspace: Graph workspace
+          action: Connector
+          cases: Case
+          cases-comments: Case comment
+          cases-configure: Case configuration
+          ml: Machine learning
+          ml-job: Anomaly detection job
+          ml-datafeed: Anomaly detection datafeed
+          ml-dfa-job: Data frame analytics job
+          ml-calendar: Machine learning calendar
+          ml-filter: Machine learning filter
+          ml-forecast: Anomaly detection forecast
+          ml-module: Machine learning module
+          ml-trained-model: Trained model
+          case-comment: Case comment
+          case-configuration: Case configuration
+          alert: Alert
+          workflow-execution: Workflow execution
+          config: Advanced settings
+          config-global: Global advanced settings
+          space: Space
+          tag: Tag
+          event-annotation-group: Annotation group
+          links: Links panel
+          infrastructure-ui-source: Infrastructure source
+          infrastructure-monitoring-log-view: Log view
+          apm-indices: APM indices
+          uptime-dynamic-settings: Uptime settings
+          synthetics-monitor: Synthetics monitor
+          osquery-saved-query: Osquery saved query
+          osquery-pack: Osquery pack
+          security-rule: Security rule
+          siem-ui-timeline: Timeline
+          exception-list: Exception list
+          exception-list-agnostic: Exception list
+          csp-rule-template: Cloud security rule template
+          ingest-package-policies: Integration policy
+          ingest-agent-policies: Agent policy
+          ingest-outputs: Fleet output
+          fleet-agent-policies: Agent policy
+          fleet-package-policies: Integration policy
+          epm-packages: Integration
+          url: Short URL
+          sample-data-telemetry: Sample data
+          file: File
+          fileShare: File share
+          observability-onboarding-state: Onboarding state
+          slo: SLO
+          workflow: Workflow
+          connector: Connector
+          rule: Rule
+          case: Case
+          service_account: Service account
+          knowledge_base_entry: Knowledge base entry
+          product_documentation: Product documentation
+          ad_hoc_run: Ad hoc run
+          session: Session
+      source: |
+        if (!(ctx.stack_uam instanceof Map)) { ctx.stack_uam = new HashMap(); }
+        String action = ctx.event?.action instanceof String ? ctx.event.action : '';
+        def catRaw = ctx.event?.category;
+        String category = catRaw instanceof List ? (catRaw.isEmpty() ? '' : catRaw[0].toString()) : (catRaw == null ? '' : catRaw.toString());
+        def typeRaw = ctx.event?.type;
+        List types = new ArrayList();
+        if (typeRaw instanceof List) { for (t in typeRaw) { types.add(t.toString()); } } else if (typeRaw != null) { types.add(typeRaw.toString()); }
+        String outcome = ctx.event?.outcome instanceof String ? ctx.event.outcome : 'unknown';
+        String message = ctx.message instanceof String ? ctx.message : '';
+
+        // --- domain: the kind of resource the action is about
+        String domain;
+        if (action.startsWith('saved_object_')) { domain = 'saved_object'; }
+        else if (action.startsWith('connector_')) { domain = 'connector'; }
+        else if (action.startsWith('rule_')) { domain = 'rule'; }
+        else if (action.startsWith('alert_')) { domain = 'alert'; }
+        else if (action.startsWith('ad_hoc_run_')) { domain = 'ad_hoc_run'; }
+        else if (action.startsWith('space_')) { domain = 'space'; }
+        else if (action.startsWith('case_') || action.startsWith('cases_')) { domain = 'case'; }
+        else if (action.startsWith('ml_')) { domain = 'ml'; }
+        else if (action.startsWith('workflow_')) { domain = 'workflow'; }
+        else if (action.startsWith('service_account_')) { domain = 'service_account'; }
+        else if (action.startsWith('knowledge_base_entry_')) { domain = 'knowledge_base_entry'; }
+        else if (action.startsWith('product_documentation_')) { domain = 'product_documentation'; }
+        else if (action == 'user_login' || action == 'user_logout' || action == 'session_cleanup' || action == 'access_agreement_acknowledged') { domain = 'session'; }
+        else if (action == 'http_request') { domain = 'http'; }
+        else if (category == 'authentication') { domain = 'session'; }
+        else { domain = 'other'; }
+
+        // --- operation: creation / change / deletion / access / authentication
+        String operation;
+        if (category == 'authentication') { operation = 'authentication'; }
+        else if (types.contains('creation')) { operation = 'creation'; }
+        else if (types.contains('change')) { operation = 'change'; }
+        else if (types.contains('deletion')) { operation = 'deletion'; }
+        else if (types.contains('access')) { operation = 'access'; }
+        else if (category == 'web') { operation = 'request'; }
+        else { operation = 'other'; }
+
+        // --- resource: saved object fields when present, otherwise [id=x] / [name=y] parsed from the message
+        String resType = null; String resId = null; String resName = null;
+        def so = ctx.kibana?.saved_object;
+        if (so instanceof Map) {
+          if (so.type != null) { resType = so.type.toString(); }
+          if (so.id != null) { resId = so.id.toString(); }
+          if (so.name instanceof String && so.name.length() > 0) { resName = so.name; }
+        }
+        boolean hasResource = domain != 'session' && domain != 'http' && domain != 'other';
+        if (hasResource) {
+          if (resType == null && domain != 'saved_object') {
+            resType = domain;
+            if (domain == 'ml') {
+              if (action.contains('_ad_job') || action.contains('_ad_snapshot') || action.contains('model_snapshot')) { resType = 'ml-job'; }
+              else if (action.contains('_datafeed')) { resType = 'ml-datafeed'; }
+              else if (action.contains('_dfa_job')) { resType = 'ml-dfa-job'; }
+              else if (action.contains('trained_model')) { resType = 'ml-trained-model'; }
+              else if (action.contains('calendar')) { resType = 'ml-calendar'; }
+              else if (action.contains('_filter')) { resType = 'ml-filter'; }
+              else if (action.contains('forecast')) { resType = 'ml-forecast'; }
+            } else if (domain == 'case') {
+              if (action.startsWith('case_comment') || action.contains('_comment')) { resType = 'case-comment'; }
+              else if (action.startsWith('case_configuration')) { resType = 'case-configuration'; }
+            } else if (domain == 'rule' && action.startsWith('rule_alert_')) { resType = 'alert'; }
+            else if (domain == 'workflow' && action.startsWith('workflow_execution_')) { resType = 'workflow-execution'; }
+          }
+          if (resId == null) {
+            Matcher m = /\[id=([^\],]+)/.matcher(message);
+            if (m.find()) { resId = m.group(1); }
+          }
+          if (resName == null) {
+            Matcher m = /[\[, ]name=([^\],]+)/.matcher(message);
+            if (m.find()) { resName = m.group(1); }
+          }
+          if (resId == null && domain == 'space' && ctx.kibana?.space_id != null) { resId = ctx.kibana.space_id.toString(); }
+          if (resId == null && domain == 'service_account' && ctx.user?.target?.id != null) { resId = ctx.user.target.id.toString(); }
+          if (resName == null && domain == 'service_account' && ctx.user?.target?.name != null) { resName = ctx.user.target.name.toString(); }
+          if (resId == null && domain == 'workflow' && ctx.kibana?.workload?.id != null) { resId = ctx.kibana.workload.id.toString(); }
+        }
+
+        Map resource = new HashMap();
+        if (resType != null) {
+          resource.put('type', resType);
+          String label = params.type_labels.containsKey(resType) ? params.type_labels.get(resType) : resType;
+          resource.put('type_label', label);
+        }
+        if (resId != null) { resource.put('id', resId); }
+        if (resName != null) { resource.put('name', resName); }
+        resource.put('has_name', resName != null);
+        if (resName != null) { resource.put('title', resName); } else if (resId != null) { resource.put('title', resId); }
+
+        // --- outcome flags
+        boolean denied = outcome == 'failure' && (category == 'database' || category == 'iam');
+        boolean authFailed = outcome == 'failure' && category == 'authentication';
+
+        // --- time buckets (UTC)
+        if (ctx['@timestamp'] instanceof String) {
+          ZonedDateTime ts = ZonedDateTime.parse(ctx['@timestamp']);
+          Map time = new HashMap();
+          time.put('hour_of_day', ts.getHour());
+          int dow = ts.getDayOfWeek().getValue();
+          time.put('day_of_week_num', dow);
+          String[] names = new String[] {'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'};
+          time.put('day_of_week', names[dow - 1]);
+          ctx.stack_uam.put('time', time);
+        }
+
+        ctx.stack_uam.put('domain', domain);
+        ctx.stack_uam.put('operation', operation);
+        ctx.stack_uam.put('resource', resource);
+        ctx.stack_uam.put('denied', denied);
+        ctx.stack_uam.put('authentication_failed', authFailed);
+        ctx.stack_uam.put('write', operation == 'creation' || operation == 'change' || operation == 'deletion');
+  # --- Normalise the user type (service accounts have no roles and act as workloads).
+  - set:
+      tag: set_actor_type_service_account
+      field: stack_uam.actor.type
+      value: service_account
+      if: ctx.kibana?.workload != null || (ctx.event?.action instanceof String && ctx.event.action == 'service_account_assume')
+  - set:
+      tag: set_actor_type_user
+      field: stack_uam.actor.type
+      value: user
+      override: false
+  - append:
+      tag: append_related_user
+      field: related.user
+      value: "{{{user.name}}}"
+      allow_duplicates: false
+      if: ctx.user?.name != null
+  - append:
+      tag: append_related_ip
+      field: related.ip
+      value: "{{{stack_uam.client.ip}}}"
+      allow_duplicates: false
+      if: ctx.stack_uam?.client?.ip != null
+  - remove:
+      tag: remove_collector_fields
+      field:
+        - agent
+        - elastic_agent
+        - input
+        - log.offset
+        - log.file
+      ignore_missing: true
+on_failure:
+  - set:
+      tag: on_failure_set_event_kind
+      field: event.kind
+      value: pipeline_error
+  - append:
+      tag: on_failure_append_error_message
+      field: error.message
+      value: >-
+        Processor '{{{ _ingest.on_failure_processor_type }}}'
+        {{{#_ingest.on_failure_processor_tag}}}with tag '{{{ _ingest.on_failure_processor_tag }}}'
+        {{{/_ingest.on_failure_processor_tag}}}failed with message '{{{ _ingest.on_failure_message }}}'
+        

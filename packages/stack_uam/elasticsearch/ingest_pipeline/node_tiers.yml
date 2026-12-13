@@ -1,0 +1,52 @@
+---
+description: >-
+  Stack UAM - Elasticsearch node directory. Applied to the documents of the node_tiers latest transform (one document
+  per node id). Derives the data tier from the node roles and keeps only the node identity so that the lookup
+  index stays small and LOOKUP JOIN does not override fields of the joined slow log line.
+processors:
+  - set:
+      tag: set_data_stream_type
+      field: data_stream.type
+      value: logs
+  - set:
+      tag: set_data_stream_dataset
+      field: data_stream.dataset
+      value: stack_uam.node_tiers
+  - set:
+      tag: set_data_stream_namespace
+      field: data_stream.namespace
+      value: default
+  - script:
+      tag: script_node_tier
+      lang: painless
+      description: Keep elasticsearch.node.id and stack_uam.node.* only; derive the tier from the roles.
+      source: |
+        def roles = ctx.elasticsearch?.node?.roles;
+        List r = new ArrayList();
+        if (roles instanceof List) { r.addAll(roles); } else if (roles != null) { r.add(roles.toString()); }
+        String tier = 'none';
+        if (r.contains('data_frozen')) { tier = 'frozen'; }
+        else if (r.contains('data_cold')) { tier = 'cold'; }
+        else if (r.contains('data_warm')) { tier = 'warm'; }
+        else if (r.contains('data_hot') || r.contains('data_content') || r.contains('data')) { tier = 'hot'; }
+        Map node = new HashMap();
+        node.roles = r;
+        node.tier = tier;
+        node.last_seen = ctx['@timestamp'];
+        if (ctx.elasticsearch?.node?.name != null) { node.name = ctx.elasticsearch.node.name; }
+        def cluster = ctx.elasticsearch?.cluster;
+        if (cluster != null) {
+          def cu = cluster.uuid != null ? cluster.uuid : cluster.id;
+          if (cu != null) { node.cluster_uuid = cu; }
+          if (cluster.name != null) { node.cluster_name = cluster.name; }
+        }
+        Map out = new HashMap();
+        out.data_stream = ctx.data_stream;
+        out.elasticsearch = ['node': ['id': ctx.elasticsearch.node.id]];
+        out.stack_uam = ['node': node];
+        for (k in new ArrayList(ctx.keySet())) { if (!k.startsWith('_')) { ctx.remove(k); } }
+        ctx.putAll(out);
+on_failure:
+  - set:
+      field: error.message
+      value: '{{{ _ingest.on_failure_message }}}'

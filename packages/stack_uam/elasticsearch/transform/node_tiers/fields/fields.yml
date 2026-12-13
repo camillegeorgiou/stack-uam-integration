@@ -1,0 +1,29 @@
+- name: elasticsearch
+  type: group
+  fields:
+    - name: node.id
+      type: keyword
+      description: ID of the Elasticsearch node. Join key for LOOKUP JOIN from the slow_searches dataset.
+- name: stack_uam
+  type: group
+  fields:
+    - name: node.name
+      type: keyword
+      description: Latest known name of the node.
+    - name: node.roles
+      type: keyword
+      description: Latest known roles of the node.
+    - name: node.tier
+      type: keyword
+      description: >-
+        Data tier of the node derived from its roles: frozen (data_frozen), cold (data_cold), warm (data_warm),
+        hot (data_hot, data_content or data), or none for nodes without a data role.
+    - name: node.cluster_uuid
+      type: keyword
+      description: UUID of the cluster the node belongs to.
+    - name: node.cluster_name
+      type: keyword
+      description: Name of the cluster the node belongs to.
+    - name: node.last_seen
+      type: date
+      description: Time of the latest node statistics document.

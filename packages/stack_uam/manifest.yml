@@ -1,0 +1,30 @@
+format_version: "3.4.0"
+name: stack_uam
+title: "Elastic Stack User Activity Monitoring"
+version: "0.6.2"
+source:
+  license: "Elastic-2.0"
+description: >-
+  Monitor what users do in Kibana and Elasticsearch. Builds user activity datasets and dashboards
+  on top of the audit and slow logs collected by the Kibana and Elasticsearch integrations.
+type: integration
+categories:
+  - elastic_stack
+  - monitoring
+  - security
+conditions:
+  kibana:
+    # kibana.saved_object.name is only emitted in Kibana audit events from 8.18 / 9.0;
+    # the dashboards use collapsible sections, which need Kibana 9.1.
+    version: "^9.1.0"
+  elastic:
+    # Elasticsearch and Kibana audit logging require a Platinum (or higher) subscription.
+    subscription: platinum
+icons:
+  - src: /img/stack_uam-logo.svg
+    title: Elastic Stack User Activity Monitoring
+    size: 32x32
+    type: image/svg+xml
+owner:
+  github: elastic/stack-uam
+  type: community

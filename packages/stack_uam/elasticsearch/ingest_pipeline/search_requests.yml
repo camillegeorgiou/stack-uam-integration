@@ -1,0 +1,555 @@
+---
+description: >-
+  Stack UAM - Elasticsearch search requests. Applied to Elasticsearch audit REST events copied by the
+  search_requests transform. Attributes the request to a Kibana application / saved object via the
+  X-Opaque-Id header, extracts the searched indices and the time window of the query.
+processors:
+  - set:
+      tag: set_source_dataset
+      field: stack_uam.source.dataset
+      copy_from: event.dataset
+      ignore_empty_value: true
+  - set:
+      tag: set_data_stream_type
+      field: data_stream.type
+      value: logs
+  - set:
+      tag: set_data_stream_dataset
+      field: data_stream.dataset
+      value: stack_uam.search_requests
+  - set:
+      tag: set_data_stream_namespace
+      field: data_stream.namespace
+      value: default
+  - set:
+      tag: set_event_dataset
+      field: event.dataset
+      value: stack_uam.search_requests
+  - set:
+      tag: set_event_module
+      field: event.module
+      value: stack_uam
+  - set:
+      tag: set_event_kind
+      field: event.kind
+      value: event
+      override: false
+  - set:
+      tag: set_event_created
+      field: event.created
+      copy_from: "@timestamp"
+      override: false
+  - set:
+      tag: set_event_ingested
+      field: event.ingested
+      value: "{{{_ingest.timestamp}}}"
+  # --- Deployment / cluster identity, so that several monitored clusters can share one Stack UAM installation.
+  #     Precedence: a stack_uam.deployment already present on the source event (set by the operator in the
+  #     logs-kibana.audit@custom / logs-elasticsearch.audit@custom / logs-elasticsearch.slowlog@custom pipelines,
+  #     the recommended approach for self-managed clusters), then service.id (on Elastic Cloud Hosted the deployment
+  #     id, shared by the Elasticsearch and Kibana logs of one deployment), then the Elasticsearch cluster uuid
+  #     (present on both the audit log and the slow log; the cluster name is only on the slow log), then the host
+  #     the logs were collected from (for Kibana audit events, which carry no cluster identity).
+  - set:
+      tag: set_deployment
+      field: stack_uam.deployment
+      copy_from: service.id
+      ignore_empty_value: true
+      override: false
+  - set:
+      tag: set_deployment_cluster_uuid
+      field: stack_uam.deployment
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_deployment_cluster_name
+      field: stack_uam.deployment
+      copy_from: elasticsearch.cluster.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_deployment_host
+      field: stack_uam.deployment
+      copy_from: host.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null
+  - set:
+      tag: set_cluster_uuid
+      field: stack_uam.cluster.uuid
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+  - set:
+      tag: set_cluster_name
+      field: stack_uam.cluster.name
+      copy_from: elasticsearch.cluster.name
+      ignore_empty_value: true
+  # --- Attribution: X-Opaque-Id set by Kibana: "<requestId>;kibana:<type>:<app>:<savedObjectId>[;<child>]"
+  - set:
+      tag: set_origination_api
+      field: stack_uam.origination
+      value: api
+  - set:
+      tag: set_opaque_id
+      field: stack_uam.opaque_id
+      copy_from: elasticsearch.audit.opaque_id
+      ignore_empty_value: true
+  - grok:
+      tag: grok_opaque_id
+      field: stack_uam.opaque_id
+      patterns:
+        - '^(?<stack_uam.request_id>[^;]*);kibana:(?<stack_uam.execution_context.type>[^:;]*):(?<stack_uam.application>[^:;]*):(?<stack_uam.execution_context.id>[^;]*)(?:;(?<stack_uam.execution_context.child>.*))?$'
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_execution_context_id
+      field: stack_uam.execution_context.id
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_application
+      field: stack_uam.application
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_execution_context_type
+      field: stack_uam.execution_context.type
+      ignore_missing: true
+      ignore_failure: true
+  - urldecode:
+      tag: urldecode_execution_context_child
+      field: stack_uam.execution_context.child
+      ignore_missing: true
+      ignore_failure: true
+  - remove:
+      tag: remove_empty_execution_context_id
+      field: stack_uam.execution_context.id
+      if: ctx.stack_uam?.execution_context?.id == ''
+  # Background work (task manager, alerting rules, Fleet tasks...) runs outside a user request: Kibana
+  # tags it with the request id "unknownId". It is kept, as kibana_task, but cannot be joined to a user.
+  - remove:
+      tag: remove_unknown_request_id
+      field: stack_uam.request_id
+      if: ctx.stack_uam?.request_id == 'unknownId' || ctx.stack_uam?.request_id == ''
+  # Kibana requests without an execution context: the X-Opaque-Id is the bare request id (a UUID, set while
+  # serving a user request) or "unknownId" (background). Requests of the Kibana service account are Kibana's own.
+  - grok:
+      tag: grok_opaque_id_request_only
+      field: stack_uam.opaque_id
+      patterns:
+        - '^(?<stack_uam.request_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$'
+      if: ctx.stack_uam?.opaque_id != null && ctx.stack_uam?.application == null
+      ignore_failure: true
+  - set:
+      tag: set_application_kibana_internal
+      field: stack_uam.application
+      value: kibana internal
+      if: >-
+        ctx.stack_uam?.application == null && (ctx.stack_uam?.request_id != null || ctx.stack_uam?.opaque_id == 'unknownId'
+        || ctx.user?.name == 'elastic/kibana' || ctx.user?.name == 'kibana_system' || ctx.user?.name == 'kibana')
+  - set:
+      tag: set_origination_kibana
+      field: stack_uam.origination
+      value: kibana
+      if: ctx.stack_uam?.application != null
+  - set:
+      tag: set_origination_kibana_task
+      field: stack_uam.origination
+      value: kibana_task
+      if: ctx.stack_uam?.application != null && (ctx.stack_uam?.execution_context?.type == 'task manager' || ctx.stack_uam?.request_id == null)
+  # Task manager reports its work as "run <task type>" (run alerting:.es-query, run apm-telemetry-task...). Keep the
+  # raw task type in stack_uam.task and give stack_uam.application a readable name so that rules and Kibana's own
+  # housekeeping read as what they are next to the real applications.
+  - script:
+      tag: script_task_application
+      lang: painless
+      description: Readable application name for Kibana background tasks.
+      if: ctx.stack_uam?.application instanceof String && ctx.stack_uam.application.startsWith('run ')
+      params:
+        rules:
+          '.es-query': 'ES query'
+          '.esql': 'ES|QL'
+          '.index-threshold': 'Index threshold'
+          '.geo-containment': 'Geo containment'
+          'siem.queryRule': 'Security detection'
+          'siem.eqlRule': 'Security detection (EQL)'
+          'siem.esqlRule': 'Security detection (ES|QL)'
+          'siem.thresholdRule': 'Security detection (threshold)'
+          'siem.mlRule': 'Security detection (ML)'
+          'siem.newTermsRule': 'Security detection (new terms)'
+          'siem.indicatorRule': 'Security detection (indicator match)'
+          'logs.alert.document.count': 'Log threshold'
+          'metrics.alert.threshold': 'Metric threshold'
+          'metrics.alert.inventory.threshold': 'Inventory threshold'
+          'observability.rules.custom_threshold': 'Custom threshold'
+          'slo.rules.burnRate': 'SLO burn rate'
+          'xpack.ml.anomaly_detection_alert': 'ML anomaly'
+          'xpack.ml.anomaly_detection_jobs_health': 'ML job health'
+          'xpack.uptime.alerts.monitorStatus': 'Uptime monitor status'
+          'xpack.synthetics.alerts.monitorStatus': 'Synthetics monitor status'
+          'xpack.synthetics.alerts.tls': 'Synthetics TLS'
+          'apm.error_rate': 'APM error rate'
+          'apm.transaction_error_rate': 'APM transaction error rate'
+          'apm.transaction_duration': 'APM latency'
+          'apm.anomaly': 'APM anomaly'
+          'monitoring_alert_cluster_health': 'Stack monitoring'
+        tasks:
+          'apm-telemetry-task': 'APM telemetry'
+          'Fleet-Usage-Sender': 'Fleet usage telemetry'
+          'Fleet-Usage-Logger': 'Fleet usage telemetry'
+          'Fleet-Metrics-Task': 'Fleet metrics'
+          'fleet:check-deleted-files-task': 'Fleet housekeeping'
+          'logs-data-telemetry': 'Logs telemetry'
+          'IndicesMetadata:IndicesMetadataTask': 'Indices metadata telemetry'
+          'security:indices-metadata-telemetry': 'Security indices telemetry'
+          'security:health-diagnostic': 'Security health diagnostic'
+          'security:endpoint-diagnostics': 'Security endpoint diagnostics'
+          'security:telemetry-detection-rules': 'Security rules telemetry'
+          'security:telemetry-prebuilt-rule-alerts': 'Security alerts telemetry'
+          'security:telemetry-timelines': 'Security timelines telemetry'
+          'security:telemetry-configuration': 'Security configuration telemetry'
+          'security:telemetry-lists': 'Security lists telemetry'
+          'endpoint:metadata-check-transforms-task': 'Endpoint metadata check'
+          'endpoint:user-artifact-packager': 'Endpoint artifact packager'
+          'actions:.email': 'Email action'
+          'actions:.slack': 'Slack action'
+          'actions:.webhook': 'Webhook action'
+          'actions:.index': 'Index action'
+          'actions:.server-log': 'Server log action'
+          'actions:.pagerduty': 'PagerDuty action'
+          'actions_telemetry': 'Actions telemetry'
+          'alerting_telemetry': 'Alerting telemetry'
+          'alerting_health_check': 'Alerting health check'
+          'alerts_invalidate_api_keys': 'Alerting API key cleanup'
+          'reports:monitor': 'Reporting'
+          'session_cleanup': 'Session cleanup'
+          'ML:saved-objects-sync': 'ML saved objects sync'
+          'cases-telemetry-task': 'Cases telemetry'
+          'cases-analytics-index-backfill': 'Cases analytics'
+          'dashboard_telemetry': 'Dashboard telemetry'
+          'data_views:telemetry': 'Data views telemetry'
+          'osquery:telemetry-saved-queries': 'Osquery telemetry'
+          'osquery:telemetry-packs': 'Osquery telemetry'
+          'osquery:telemetry-configs': 'Osquery telemetry'
+          'SLO:ORPHAN_SUMMARIES-CLEANUP-TASK': 'SLO cleanup'
+          'obs-ai-assistant:knowledge-base-migration': 'AI Assistant knowledge base'
+          'entity_store:field_retention:enrichment': 'Entity store'
+          'observabilityAIAssistant:index-queued-documents-task': 'AI Assistant indexing'
+      source: |
+        String task = ctx.stack_uam.application.substring(4).trim();
+        ctx.stack_uam.task = task;
+        String label = null;
+        if (task.startsWith('alerting:')) {
+          String rt = task.substring(9);
+          String known = params.rules.get(rt);
+          label = 'Alerting rule: ' + (known != null ? known : rt);
+        } else if (task.startsWith('actions:')) {
+          label = params.tasks.containsKey(task) ? params.tasks.get(task) : 'Action: ' + task.substring(8);
+        } else {
+          label = params.tasks.get(task);
+        }
+        if (label == null) {
+          label = 'Task: ' + task;
+        }
+        ctx.stack_uam.application = label;
+  - set:
+      tag: set_application_other
+      field: stack_uam.application
+      value: other
+      override: false
+  - set:
+      tag: set_saved_object_id
+      field: kibana.saved_object.id
+      copy_from: stack_uam.execution_context.id
+      if: ctx.stack_uam?.execution_context?.id != null
+  # --- Endpoint and indices from the request URL
+  - grok:
+      tag: grok_url_endpoint
+      field: url.original
+      patterns:
+        - '^/(?<stack_uam.search.index>[^/_?][^/?]*)/_(?<stack_uam.search.endpoint>async_search|msearch/template|msearch|search/template|search|count|knn_search|eql/search|pit|field_caps|terms_enum|validate/query|explain|rank_eval|mvt)(?:[/?].*)?$'
+        - '^/_(?<stack_uam.search.endpoint>async_search|msearch/template|msearch|search/template|search|count|knn_search|sql|query|eql/search|pit|field_caps|terms_enum|render/template)(?:[/?].*)?$'
+      ignore_missing: true
+      ignore_failure: true
+  # Some Kibana applications (APM, for one) URL-encode the index list, so the commas arrive as %2C and the
+  # whole list would otherwise be kept as one unreadable "index".
+  - urldecode:
+      tag: urldecode_search_index
+      field: stack_uam.search.index
+      ignore_missing: true
+      ignore_failure: true
+  - split:
+      tag: split_search_index
+      field: stack_uam.search.index
+      separator: ','
+      ignore_missing: true
+  - rename:
+      tag: rename_request_body
+      field: http.request.body.content
+      target_field: stack_uam.search.query
+      ignore_missing: true
+  # ES|QL requests carry the indices in the query text rather than the URL.
+  - grok:
+      tag: grok_esql_from
+      field: stack_uam.search.query
+      patterns:
+        - '(?i)"query"\s*:\s*"\s*FROM\s+(?<stack_uam.search.index>[^\s|\\"]+)'
+      if: ctx.stack_uam?.search?.endpoint == 'query' && ctx.stack_uam?.search?.index == null
+      ignore_missing: true
+      ignore_failure: true
+  - split:
+      tag: split_esql_index
+      field: stack_uam.search.index
+      separator: ','
+      if: ctx.stack_uam?.search?.endpoint == 'query' && ctx.stack_uam?.search?.index instanceof String
+  - script:
+      tag: script_dedupe_search_index
+      lang: painless
+      description: Trim, drop empty entries and de-duplicate the index list (APM repeats patterns in its lists).
+      if: ctx.stack_uam?.search?.index instanceof List
+      source: |
+        def seen = new LinkedHashSet();
+        for (def i : ctx.stack_uam.search.index) {
+          if (i instanceof String) { String t = i.trim(); if (t.length() > 0) seen.add(t); }
+        }
+        ctx.stack_uam.search.index = new ArrayList(seen);
+  # --- Query analysis: fields, query and aggregation types, size, shape
+  - pipeline:
+      tag: pipeline_search_fields
+      name: '{{ IngestPipeline "search_fields" }}'
+      if: ctx.stack_uam?.search?.query instanceof String
+  # --- Time window of the query (first range clause with gte/lte in the body)
+  - script:
+      tag: script_date_range
+      lang: painless
+      description: Extract the time window (gte / lte) of the first range clause in the request body.
+      if: ctx.stack_uam?.search?.query instanceof String
+      source: |
+        String extractValue(String q, String key) {
+          int i = q.indexOf(key);
+          if (i < 0) {
+            return null;
+          }
+          int j = i + key.length();
+          int n = q.length();
+          while (j < n && (Character.isWhitespace(q.charAt(j)) || q.charAt(j) == (char)':')) {
+            j++;
+          }
+          if (j >= n) {
+            return null;
+          }
+          if (q.charAt(j) == (char)'"') {
+            int k = q.indexOf('"', j + 1);
+            if (k < 0) {
+              return null;
+            }
+            return q.substring(j + 1, k);
+          }
+          int k = j;
+          while (k < n && (Character.isDigit(q.charAt(k)) || q.charAt(k) == (char)'.')) {
+            k++;
+          }
+          return k > j ? q.substring(j, k) : null;
+        }
+        long unitMillis(char u) {
+          if (u == (char)'s') { return 1000L; }
+          if (u == (char)'m') { return 60000L; }
+          if (u == (char)'h' || u == (char)'H') { return 3600000L; }
+          if (u == (char)'d') { return 86400000L; }
+          if (u == (char)'w') { return 604800000L; }
+          if (u == (char)'M') { return 2592000000L; }
+          if (u == (char)'y') { return 31536000000L; }
+          return -1L;
+        }
+        long toMillis(String v, long now) {
+          if (v == null) {
+            return -1L;
+          }
+          v = v.trim();
+          if (v.length() == 0) {
+            return -1L;
+          }
+          if (v.startsWith('now')) {
+            String rest = v.substring(3);
+            int slash = rest.indexOf('/');
+            if (slash >= 0) {
+              rest = rest.substring(0, slash);
+            }
+            if (rest.length() == 0) {
+              return now;
+            }
+            char sign = rest.charAt(0);
+            if (sign != (char)'-' && sign != (char)'+') {
+              return -1L;
+            }
+            int k = 1;
+            while (k < rest.length() && Character.isDigit(rest.charAt(k))) {
+              k++;
+            }
+            if (k == 1 || k >= rest.length()) {
+              return -1L;
+            }
+            long amount = Long.parseLong(rest.substring(1, k));
+            long unit = unitMillis(rest.charAt(k));
+            if (unit < 0) {
+              return -1L;
+            }
+            return sign == (char)'-' ? now - amount * unit : now + amount * unit;
+          }
+          boolean numeric = true;
+          for (int i = 0; i < v.length(); i++) {
+            if (!Character.isDigit(v.charAt(i))) {
+              numeric = false;
+              break;
+            }
+          }
+          if (numeric) {
+            long epoch = Long.parseLong(v);
+            return v.length() <= 10 ? epoch * 1000L : epoch;
+          }
+          try {
+            return ZonedDateTime.parse(v).toInstant().toEpochMilli();
+          } catch (Exception e) {
+            // not a zoned date time
+          }
+          try {
+            return LocalDateTime.parse(v).toInstant(ZoneOffset.UTC).toEpochMilli();
+          } catch (Exception e) {
+            // not a local date time
+          }
+          try {
+            return LocalDate.parse(v).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
+          } catch (Exception e) {
+            // not a local date
+          }
+          return -1L;
+        }
+        String q = ctx.stack_uam.search.query;
+        long now = ctx['@timestamp'] != null ? ZonedDateTime.parse(ctx['@timestamp']).toInstant().toEpochMilli() : -1L;
+        String gteRaw = extractValue(q, '"gte"');
+        if (gteRaw == null) {
+          gteRaw = extractValue(q, '"gt"');
+        }
+        String lteRaw = extractValue(q, '"lte"');
+        if (lteRaw == null) {
+          lteRaw = extractValue(q, '"lt"');
+        }
+        if (gteRaw == null && lteRaw == null) {
+          return;
+        }
+        long gte = toMillis(gteRaw, now);
+        long lte = toMillis(lteRaw, now);
+        if (lte < 0 && gte >= 0 && now >= 0) {
+          lte = now;
+        }
+        if (gte < 0 || lte < 0 || lte < gte) {
+          return;
+        }
+        long duration = lte - gte;
+        String window;
+        if (duration <= 900000L) {
+          window = '0-15m';
+        } else if (duration <= 3600000L) {
+          window = '15m-1h';
+        } else if (duration <= 86400000L) {
+          window = '1h-24h';
+        } else if (duration <= 604800000L) {
+          window = '1d-7d';
+        } else if (duration <= 2592000000L) {
+          window = '7d-30d';
+        } else if (duration <= 7776000000L) {
+          window = '30d-90d';
+        } else {
+          window = '90d+';
+        }
+        Map range = new HashMap();
+        range.put('gte', Instant.ofEpochMilli(gte).toString());
+        range.put('lte', Instant.ofEpochMilli(lte).toString());
+        range.put('duration', duration);
+        range.put('window', window);
+        // Age of the oldest data the query asks for, in days: how far back in time the search reaches.
+        // Old data normally lives in the warm, cold or frozen tier, so this is the request side proxy for the tier hit.
+        if (now >= 0) {
+          long ageMs = now - gte;
+          if (ageMs < 0) {
+            ageMs = 0;
+          }
+          long ageDays = ageMs / 86400000L;
+          range.put('oldest_age_days', ageDays);
+          String reach;
+          if (ageDays < 7) {
+            reach = '1. under 7 days';
+          } else if (ageDays < 30) {
+            reach = '2. 7 to 30 days';
+          } else if (ageDays < 90) {
+            reach = '3. 30 to 90 days';
+          } else if (ageDays < 365) {
+            reach = '4. 90 days to a year';
+          } else {
+            reach = '5. over a year';
+          }
+          range.put('reach', reach);
+        }
+        ctx.stack_uam.search.put('date_range', range);
+  - append:
+      tag: append_related_user
+      field: related.user
+      value: "{{{user.name}}}"
+      allow_duplicates: false
+      if: ctx.user?.name != null
+  - geoip:
+      tag: geoip_source_ip
+      field: source.ip
+      target_field: source.geo
+      ignore_missing: true
+      if: ctx.source?.geo == null
+  - script:
+      tag: script_truncate_query
+      lang: painless
+      if: ctx.stack_uam?.search?.query instanceof String && ctx.stack_uam.search.query.length() > 2048
+      source: |
+        ctx.stack_uam.search.query_truncated = true;
+        ctx.stack_uam.search.query_length = ctx.stack_uam.search.query.length();
+        ctx.stack_uam.search.query = ctx.stack_uam.search.query.substring(0, 2048);
+  - script:
+      tag: script_body_storage_policy
+      description: >-
+        Volume control. The stored request body is the bulk of a search request record (about 2 KB of 2.5 KB) and
+        every analysis field (indices, fields, query and aggregation types, shape, size, time window) has already been
+        extracted from the full body above. The body itself is therefore only stored where somebody may want to read
+        it: searches made by people in Kibana and by direct API clients. Bodies of Kibana background work (alerting
+        rules, Fleet, telemetry; stack_uam.origination == kibana_task) are dropped. To keep every body set
+        params.keep_body_for to ["kibana", "api", "kibana_task"]; to store none set it to []. Edit with
+        PUT _ingest/pipeline/<pipeline id>; the change is reset when the package is upgraded.
+      lang: painless
+      params:
+        keep_body_for: ["kibana", "api"]
+      if: ctx.stack_uam?.search?.query instanceof String && ctx.stack_uam?.origination != null
+      source: |
+        if (!params.keep_body_for.contains(ctx.stack_uam.origination)) {
+          if (ctx.stack_uam.search.query_length == null) { ctx.stack_uam.search.query_length = ctx.stack_uam.search.query.length(); }
+          ctx.stack_uam.search.query_dropped = true;
+          ctx.stack_uam.search.remove('query');
+        }
+  - remove:
+      tag: remove_collector_fields
+      field:
+        - message
+        - agent
+        - elastic_agent
+        - input
+        - log.offset
+        - log.file
+      ignore_missing: true
+on_failure:
+  - set:
+      tag: on_failure_set_event_kind
+      field: event.kind
+      value: pipeline_error
+  - append:
+      tag: on_failure_append_error_message
+      field: error.message
+      value: >-
+        Processor '{{{ _ingest.on_failure_processor_type }}}'
+        {{{#_ingest.on_failure_processor_tag}}}with tag '{{{ _ingest.on_failure_processor_tag }}}'
+        {{{/_ingest.on_failure_processor_tag}}}failed with message '{{{ _ingest.on_failure_message }}}'

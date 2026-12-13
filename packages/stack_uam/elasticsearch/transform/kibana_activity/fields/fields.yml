@@ -1,0 +1,126 @@
+- name: kibana
+  type: group
+  description: Fields of the Kibana audit event (https://www.elastic.co/docs/reference/kibana/kibana-audit-events).
+  fields:
+    - name: space_id
+      type: keyword
+      description: ID of the space associated with the event.
+    - name: session_id
+      type: keyword
+      description: ID of the user session associated with the event. Each login attempt results in a unique session id.
+    - name: saved_object.type
+      type: keyword
+      description: Type of saved object associated with the event.
+    - name: saved_object.id
+      type: keyword
+      description: ID of the saved object associated with the event.
+    - name: saved_object.name
+      type: keyword
+      description: Name (title) of the saved object associated with the event. Emitted by Kibana 8.18 / 9.0 and later.
+    - name: workload.plugin_id
+      type: keyword
+      description: ID of the plugin that owns the workload a service account is bound to, or is executing for.
+    - name: workload.type
+      type: keyword
+      description: Type of the workload.
+    - name: workload.id
+      type: keyword
+      description: ID of the workload.
+    - name: workload.execution_id
+      type: keyword
+      description: ID of the run of the workload.
+    - name: authentication_provider
+      type: keyword
+      description: Name of the authentication provider associated with the event.
+    - name: authentication_type
+      type: keyword
+      description: Type of the authentication provider associated with the event.
+    - name: authentication_realm
+      type: keyword
+      description: Name of the Elasticsearch realm that has authenticated the user.
+    - name: lookup_realm
+      type: keyword
+      description: Name of the Elasticsearch realm where the user details were retrieved from.
+    - name: add_to_spaces
+      type: keyword
+      description: Set of space IDs that a saved object is being shared to as part of the event.
+    - name: delete_from_spaces
+      type: keyword
+      description: Set of space IDs that a saved object is being removed from as part of the event.
+- name: http.request.headers.x-forwarded-for
+  type: keyword
+  description: X-Forwarded-For request header used to identify the originating client IP address when connecting through proxy servers.
+- name: labels.application
+  type: keyword
+  description: Kibana application label.
+- name: stack_uam
+  type: group
+  description: Fields derived by the Stack UAM integration.
+  fields:
+    - name: deployment
+      type: keyword
+      description: >-
+        Deployment or cluster the event belongs to: service.id (the deployment id on Elastic Cloud Hosted, shared by
+        Elasticsearch and Kibana), otherwise the Elasticsearch cluster name or uuid, otherwise the Kibana host name.
+        Lets several monitored clusters share one Stack UAM installation.
+    - name: source.dataset
+      type: keyword
+      description: Dataset of the original event the activity record was derived from.
+    - name: request_id
+      type: keyword
+      description: >-
+        Identifier of the Kibana request (trace.id of the audit event). The same value is the first segment of the
+        X-Opaque-Id of the Elasticsearch requests issued while serving it, see stack_uam.request_id in the
+        search_requests and requests datasets.
+    - name: domain
+      type: keyword
+      description: >-
+        Kind of resource the action is about, derived from event.action: saved_object, connector, rule, alert, ad_hoc_run,
+        space, case, ml, workflow, service_account, knowledge_base_entry, product_documentation, session, http or other.
+    - name: operation
+      type: keyword
+      description: >-
+        What was done, derived from event.category and event.type: creation, change, deletion, access, authentication,
+        request or other.
+    - name: write
+      type: boolean
+      description: True for creation, change and deletion operations.
+    - name: denied
+      type: boolean
+      description: True when the user was not authorized to perform the action (event.outcome failure on a database or iam event).
+    - name: authentication_failed
+      type: boolean
+      description: True for failed login attempts.
+    - name: actor.type
+      type: keyword
+      description: user or service_account.
+    - name: resource.type
+      type: keyword
+      description: Type of the resource acted on. The saved object type when available, otherwise the domain.
+    - name: resource.type_label
+      type: keyword
+      description: Human readable label of the resource type (Dashboard, Data view, Rule, Connector, ...).
+    - name: resource.id
+      type: keyword
+      description: ID of the resource acted on. Taken from kibana.saved_object.id or parsed from the message ([id=x]).
+    - name: resource.name
+      type: keyword
+      description: Name of the resource acted on. Taken from kibana.saved_object.name or parsed from the message ([name=y]).
+    - name: resource.has_name
+      type: boolean
+      description: Whether the resource name was available in the audit event.
+    - name: resource.title
+      type: keyword
+      description: Display title of the resource. The name when available, otherwise the id.
+    - name: client.ip
+      type: ip
+      description: Originating client IP. First address of X-Forwarded-For when present, otherwise client.ip.
+    - name: time.hour_of_day
+      type: long
+      description: Hour of the day (0-23, UTC) the activity happened.
+    - name: time.day_of_week
+      type: keyword
+      description: Day of the week (Monday-Sunday, UTC) the activity happened.
+    - name: time.day_of_week_num
+      type: long
+      description: ISO day of the week (1 = Monday, 7 = Sunday, UTC) the activity happened.

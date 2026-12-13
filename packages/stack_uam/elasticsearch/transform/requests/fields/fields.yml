@@ -1,0 +1,96 @@
+- name: stack_uam
+  type: group
+  description: Fields derived by the Stack UAM integration.
+  fields:
+    - name: deployment
+      type: keyword
+      description: >-
+        Deployment or cluster the event belongs to: service.id (the deployment id on Elastic Cloud Hosted, shared by
+        Elasticsearch and Kibana), otherwise the Elasticsearch cluster name or uuid, otherwise the Kibana host name.
+        Lets several monitored clusters share one Stack UAM installation.
+    - name: request_id
+      type: keyword
+      description: >-
+        Kibana request id. trace.id of the Kibana audit events and first segment of the X-Opaque-Id of the
+        Elasticsearch requests issued while serving the request.
+    - name: request
+      type: group
+      description: Summary of the Kibana request.
+      fields:
+        - name: end
+          type: date
+          description: Timestamp of the last correlated event.
+        - name: duration_ms
+          type: long
+          unit: ms
+          description: Time between the first and the last correlated event, in milliseconds.
+        - name: space_id
+          type: keyword
+          description: Kibana space the request was made in.
+        - name: session_id
+          type: keyword
+          description: Kibana session the request belongs to.
+        - name: origination
+          type: keyword
+          description: Where the Elasticsearch requests originated from (kibana).
+        - name: deployment
+          type: keyword
+          description: Deployment of the first correlated event (copied to stack_uam.deployment).
+        - name: application
+          type: keyword
+          description: Kibana application (dashboards, discover, lens, maps, ...) reported in the X-Opaque-Id of the Elasticsearch requests.
+        - name: kibana_event_count
+          type: long
+          description: Number of Kibana audit events of the request.
+        - name: es_search_count
+          type: long
+          description: Number of Elasticsearch search requests issued while serving the request.
+        - name: denied_count
+          type: long
+          description: Number of Kibana actions the user was not authorized to perform in the request.
+        - name: write_count
+          type: long
+          description: Number of creation, change or deletion actions in the request.
+        - name: correlated
+          type: boolean
+          description: True when both Kibana audit events and Elasticsearch searches were found for the request.
+        - name: actions
+          type: keyword
+          description: Kibana audit actions (event.action) of the request.
+        - name: domains
+          type: keyword
+          description: Resource domains (saved_object, rule, connector, case, ...) touched by the request.
+        - name: operations
+          type: keyword
+          description: Operations (creation, change, deletion, access, authentication) performed by the request.
+        - name: resource_types
+          type: keyword
+          description: Types of the Kibana resources touched by the request.
+        - name: resource_titles
+          type: keyword
+          description: Titles of the Kibana resources touched by the request.
+        - name: resource_ids
+          type: keyword
+          description: IDs of the Kibana resources touched by the request.
+        - name: primary_resource.type
+          type: keyword
+          description: Type of the main resource of the request (dashboard over visualization over data view).
+        - name: primary_resource.type_label
+          type: keyword
+          description: Human readable label of the main resource type.
+        - name: primary_resource.title
+          type: keyword
+          description: Title of the main resource of the request.
+        - name: primary_resource.id
+          type: keyword
+          description: ID of the main resource of the request.
+        - name: indices
+          type: keyword
+          description: Indices, data streams and aliases searched in Elasticsearch while serving the request.
+        - name: endpoints
+          type: keyword
+          description: Elasticsearch search APIs used (search, msearch, async_search, query, ...).
+        - name: max_time_window_ms
+          type: long
+          unit: ms
+          description: Largest time window queried by the Elasticsearch searches of the request, in milliseconds.

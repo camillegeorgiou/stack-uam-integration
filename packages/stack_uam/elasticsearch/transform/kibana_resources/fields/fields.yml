@@ -1,0 +1,33 @@
+- name: kibana
+  type: group
+  fields:
+    - name: saved_object.id
+      type: keyword
+      description: ID of the saved object. Join key for LOOKUP JOIN from the search_requests and slow_searches datasets.
+    - name: saved_object.type
+      type: keyword
+      description: Type of the saved object (dashboard, lens, visualization, index-pattern, ...).
+    - name: saved_object.name
+      type: keyword
+      description: Latest known name of the saved object.
+    - name: space_id
+      type: keyword
+      description: Space the saved object was last seen in.
+- name: stack_uam
+  type: group
+  fields:
+    - name: resource.last_seen
+      type: date
+      description: Time of the latest audit event that named this saved object.
+    - name: resource.title
+      type: keyword
+      description: Display title of the saved object (its name).
+    - name: resource.type_label
+      type: keyword
+      description: Human readable type label (Dashboard, Data view, Lens, ...).
+    - name: resource.last_user
+      type: keyword
+      description: User of the latest audit event that named this saved object.
+    - name: resource.last_action
+      type: keyword
+      description: Action of the latest audit event that named this saved object.
