@@ -113,5 +113,5 @@ settings:
   max_page_search_size: 10000
 _meta:
   managed: true
-  fleet_transform_version: 0.6.2
+  fleet_transform_version: 0.6.3
   run_as_kibana_system: false

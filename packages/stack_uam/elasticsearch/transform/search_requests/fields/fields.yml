@@ -58,9 +58,13 @@
     - name: deployment
       type: keyword
       description: >-
-        Deployment or cluster the event belongs to: service.id (the deployment id on Elastic Cloud Hosted, shared by
-        Elasticsearch and Kibana), otherwise the Elasticsearch cluster name or uuid, otherwise the Kibana host name.
-        Lets several monitored clusters share one Stack UAM installation.
+        Deployment or cluster the event belongs to, as shown on the dashboards: a value set on the source event, else the
+        deployment name (Elastic Cloud Hosted: deployment.name on Elasticsearch events, service.name on Kibana events),
+        else service.id, the Elasticsearch cluster uuid or name, else the collecting host. Lets several monitored
+        clusters share one Stack UAM installation.
+    - name: deployment_id
+      type: keyword
+      description: Deployment or cluster id (service.id on Elastic Cloud Hosted, otherwise the Elasticsearch cluster uuid), when the event carries one.
     - name: cluster.uuid
       type: keyword
       description: UUID of the Elasticsearch cluster that served the request.

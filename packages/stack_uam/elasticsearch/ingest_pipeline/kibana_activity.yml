@@ -51,12 +51,40 @@ processors:
   #     id, shared by the Elasticsearch and Kibana logs of one deployment), then the Elasticsearch cluster uuid
   #     (present on both the audit log and the slow log; the cluster name is only on the slow log), then the host
   #     the logs were collected from (for Kibana audit events, which carry no cluster identity).
+  # Elastic Cloud Hosted log shipping writes the deployment name on Elasticsearch events (deployment.name) and, for
+  # Kibana events, as service.name; both are preferred to the id so that dashboards read "Auto-UAM" and not a hash.
+  # The id is kept in stack_uam.deployment_id. A value already set on the source event (self-managed, @custom pipeline)
+  # always wins.
+  - set:
+      tag: set_deployment_id
+      field: stack_uam.deployment_id
+      copy_from: service.id
+      ignore_empty_value: true
+      override: false
+  - set:
+      tag: set_deployment_id_cluster_uuid
+      field: stack_uam.deployment_id
+      copy_from: elasticsearch.cluster.uuid
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment_id == null
+  - set:
+      tag: set_deployment_name
+      field: stack_uam.deployment
+      copy_from: deployment.name
+      ignore_empty_value: true
+      override: false
+  - set:
+      tag: set_deployment_kibana_service_name
+      field: stack_uam.deployment
+      copy_from: service.name
+      ignore_empty_value: true
+      if: ctx.stack_uam?.deployment == null && ctx.service?.type == 'kibana' && ctx.service?.name instanceof String && ctx.service.name != 'kibana'
   - set:
       tag: set_deployment
       field: stack_uam.deployment
       copy_from: service.id
       ignore_empty_value: true
-      override: false
+      if: ctx.stack_uam?.deployment == null
   - set:
       tag: set_deployment_cluster_uuid
       field: stack_uam.deployment

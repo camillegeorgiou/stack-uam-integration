@@ -1,4 +1,12 @@
 # newer versions go on top
+- version: "0.6.3"
+  changes:
+    - description: >-
+        stack_uam.deployment is the deployment name where the logs carry one (Elastic Cloud Hosted writes deployment.name
+        on Elasticsearch events and service.name on Kibana events), instead of the deployment id hash; the id is kept in
+        stack_uam.deployment_id. A value set on the source event still takes precedence.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
 - version: "0.6.2"
   changes:
     - description: >-

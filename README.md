@@ -16,7 +16,7 @@ Download `stack_uam-<version>.zip` from the [releases](../../releases) (or build
 
 ```
 curl -u elastic:... -H 'kbn-xsrf: x' -H 'Content-Type: application/zip' \
-  -X POST "$KIBANA_URL/api/fleet/epm/packages" --data-binary @stack_uam-0.6.2.zip
+  -X POST "$KIBANA_URL/api/fleet/epm/packages" --data-binary @stack_uam-0.6.3.zip
 ```
 
 Then follow the setup steps in the package README (audit settings on the monitored cluster, optional anomaly jobs). The dashboards appear under **Dashboards** with the `[Stack UAM]` prefix; start with the Executive Summary.

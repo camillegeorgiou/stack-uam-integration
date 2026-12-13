@@ -50,12 +50,15 @@ Both sides become `stack_uam.request_id` (the request level join used by `reques
 
 ### Several clusters
 
-One installation can monitor several deployments or clusters. Every record carries `stack_uam.deployment`, taken from the first of these that is present on the source event:
+One installation can monitor several deployments or clusters. Every record carries `stack_uam.deployment`, the name shown on the dashboards and in the *Deployment* control, taken from the first of these that is present on the source event:
 
 1. A `stack_uam.deployment` already set on the source event. This is how self-managed clusters are named: see *Name the deployment* under setup step 2.
-2. `service.id`. On Elastic Cloud Hosted this is the deployment id and is shared by the Elasticsearch and Kibana logs of one deployment, so nothing needs configuring there.
-3. The Elasticsearch cluster uuid (`elasticsearch.cluster.uuid`, present on the audit log and the slow log; the cluster name is only on the slow log).
-4. The host the logs were collected from (`host.name`). Kibana audit events carry no cluster identity, so without 1 or 2 they fall back to this, which is the Elastic Agent host.
+2. The deployment name written by Elastic Cloud Hosted log shipping: `deployment.name` on Elasticsearch events, `service.name` on Kibana events. Nothing needs configuring there; two deployments with the same name would be merged, rename one or use 1.
+3. `service.id`, the deployment id on Elastic Cloud Hosted (older shipper versions do not write the name on every event, so a few records of a deployment can appear under its id).
+4. The Elasticsearch cluster uuid (`elasticsearch.cluster.uuid`, present on the audit log and the slow log; the cluster name is only on the slow log).
+5. The host the logs were collected from (`host.name`). Kibana audit events carry no cluster identity, so without 1 to 3 they fall back to this, which is the Elastic Agent host.
+
+`stack_uam.deployment_id` keeps the id (`service.id`, else the cluster uuid) alongside the name.
 
 Without 1 or 2, Kibana side records and Elasticsearch side records of the same cluster therefore carry different deployment values and the *Deployment* control shows the cluster twice. Elasticsearch side records also carry `stack_uam.cluster.uuid` and `stack_uam.cluster.name`. Request ids and saved object ids are UUIDs, so correlation does not mix deployments.
 
