@@ -1,4 +1,12 @@
 # newer versions go on top
+- version: "0.6.4"
+  changes:
+    - description: >-
+        Dashboards as reviewed in Kibana: the Recent requests section (Kibana Requests), the Who searches which index
+        Sankey (Search Activity) and the Users by sessions chart (Kibana Activity Overview) are removed, the tables next
+        to them take the full width, Top resources by searches shows ten.
+      type: enhancement
+      link: https://github.com/elastic/integrations/pull/1
 - version: "0.6.3"
   changes:
     - description: >-

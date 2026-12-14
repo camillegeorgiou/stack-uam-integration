@@ -1423,6 +1423,13 @@ def main():
         obj = d.build()
         assert obj['id'] == ids[d.key]
         objs.append(obj)
+    # Since 0.6.4 the dashboards in the package are the ones exported from Kibana after hand editing, not this script's
+    # output. The script still produces a complete starting point; it writes next to the package unless told otherwise,
+    # so that a casual run cannot overwrite the edited dashboards.
+    global OUT
+    if not os.environ.get('UAM_WRITE_PACKAGE'):
+        OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'generated-dashboards')
+        print(f'writing to {OUT} (set UAM_WRITE_PACKAGE=1 to overwrite the dashboards shipped in the package)')
     if os.path.isdir(os.path.join(OUT, 'dashboard')):
         shutil.rmtree(os.path.join(OUT, 'dashboard'))
     for obj in objs:

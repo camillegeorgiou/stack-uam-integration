@@ -16,7 +16,7 @@ Download `stack_uam-<version>.zip` from the [releases](../../releases) (or build
 
 ```
 curl -u elastic:... -H 'kbn-xsrf: x' -H 'Content-Type: application/zip' \
-  -X POST "$KIBANA_URL/api/fleet/epm/packages" --data-binary @stack_uam-0.6.3.zip
+  -X POST "$KIBANA_URL/api/fleet/epm/packages" --data-binary @stack_uam-0.6.4.zip
 ```
 
 Then follow the setup steps in the package README (audit settings on the monitored cluster, optional anomaly jobs). The dashboards appear under **Dashboards** with the `[Stack UAM]` prefix; start with the Executive Summary.
@@ -27,7 +27,7 @@ Then follow the setup steps in the package README (audit settings on the monitor
 |---|---|
 | `packages/stack_uam/` | The integration package, in the layout of [elastic/integrations](https://github.com/elastic/integrations): `manifest.yml`, `changelog.yml`, `elasticsearch/ingest_pipeline/` (seven pipelines), `elasticsearch/transform/` (six transforms with their field definitions), `kibana/dashboard/` (seven dashboards), `kibana/ml_module/` (anomaly jobs), `docs/README.md` and `img/`. |
 | `tools/unmanage_dashboards.py` | Makes the Fleet-installed dashboards editable again, in every space, without creating copies. |
-| `tools/gen_dashboards.py` | Generates the seven dashboards. Every panel is an ES|QL query; the script validates each query against a cluster that has the `logs-stack_uam.*` indices and writes the dashboard saved objects into `packages/stack_uam/kibana/dashboard/`. |
+| `tools/gen_dashboards.py` | Generated the original seven dashboards (every panel an ES|QL query validated against a cluster). The shipped dashboards are now the Kibana exports; see *Development*. |
 | `archi-dagrams/` | Mermaid source and rendered PNG of the architecture diagram (the PNG is also in `packages/stack_uam/img/`). |
 
 ## Architecture
@@ -120,13 +120,15 @@ elastic-package check      # lint + build -> build/packages/stack_uam-<version>.
 elastic-package install    # install into the Kibana configured for elastic-package
 ```
 
-Regenerate the dashboards after changing `tools/gen_dashboards.py`:
+The dashboards shipped in `packages/stack_uam/kibana/dashboard/` are the saved objects exported from Kibana after review and editing, taken as they are (only the Fleet tag references and Kibana's timestamps are stripped, and the ids mapped back to the package ids). To update them: edit in Kibana, export the seven dashboards (`POST /api/saved_objects/_export`, type `dashboard`, `excludeExportDetails: true`), drop `created_at`, `updated_at`, `created_by`, `updated_by`, `version`, `originId`, the `fleet-*` tag references, set `managed: false`, and save each as `<id>.json`.
+
+`tools/gen_dashboards.py` produced the original dashboards and is kept as a complete, validated starting point. It writes to `build/generated-dashboards/` by default; `UAM_WRITE_PACKAGE=1` makes it overwrite the shipped dashboards (which discards the hand edits):
 
 ```
 UAM_ES=https://<es-host>:9200 UAM_AUTH='ApiKey <key>' python3 tools/gen_dashboards.py
 ```
 
-`UAM_ES` defaults to `https://127.0.0.1:9200` and `UAM_AUTH` to `elastic:changeme` (the elastic-package stack). The cluster must have the `logs-stack_uam.*` indices, because the script learns the result columns of every query from it. Results are cached in `tools/.esql_cache.json` (not committed), so reruns only contact the cluster for new or changed queries; `UAM_NO_CACHE=1` validates everything again.
+`UAM_ES` defaults to `https://127.0.0.1:9200` and `UAM_AUTH` to `elastic:changeme` (the elastic-package stack). The cluster must have the `logs-stack_uam.*` indices, because the script learns the result columns of every query from it. Results are cached in `tools/.esql_cache.json` (not committed); `UAM_NO_CACHE=1` validates everything again.
 
 Dashboards installed by Fleet are managed (read-only). To edit them in place, in every space Fleet installed them into:
 
